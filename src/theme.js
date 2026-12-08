@@ -348,6 +348,20 @@ table.table{width:100%;border-collapse:collapse;font-size:13.5px}
 
 /* JavaScript kecil yang dipakai semua halaman. */
 export const APP_JS = `
+// Suntik token CSRF ke semua form POST (double-submit cookie).
+document.addEventListener('DOMContentLoaded',()=>{
+  // Token CSRF dibaca dari cookie double-submit (tidak HttpOnly).
+  const m=document.cookie.match(/(?:^|;\s*)smm_csrf=([^;]+)/);
+  const meta=document.querySelector('meta[name="csrf"]');
+  const token=m?decodeURIComponent(m[1]):(meta?meta.getAttribute('content'):'');
+  if(!token) return;
+  document.querySelectorAll('form[method="post" i]').forEach(f=>{
+    if(f.querySelector('input[name="csrf"]')) return;
+    const i=document.createElement('input');
+    i.type='hidden';i.name='csrf';i.value=token;
+    f.appendChild(i);
+  });
+});
 function copyText(t,btn){
   navigator.clipboard.writeText(t).then(()=>{
     const old=btn.textContent;btn.textContent='Tersalin!';setTimeout(()=>btn.textContent=old,1400);
