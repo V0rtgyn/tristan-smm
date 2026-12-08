@@ -145,7 +145,7 @@ ${nav(user)}
     <div class="section-head center">
       <span class="eyebrow">Harga Transparan</span>
       <h2>Bayar Sesuai <span class="neon-text">Kebutuhan</span></h2>
-      <p class="lead">Tanpa biaya langganan. Harga per layanan sudah tertera jelas, mulai dari ${rupiah(8)} per 1.000.</p>
+      <p class="lead">Tanpa biaya langganan. Harga per layanan sudah tertera jelas, mulai dari harga terjangkau per 1.000.</p>
     </div>
     <div class="grid grid-3">
       <div class="card price-card"><h3>Pemula</h3><div class="amount neon-text">Gratis</div><p class="muted small">Cocok untuk mencoba</p>
