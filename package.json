@@ -1,0 +1,20 @@
+{
+  "name": "tristan-smm",
+  "version": "1.0.0",
+  "type": "module",
+  "private": true,
+  "description": "Tristan SMM — panel Social Media Marketing dengan API FYP, pembayaran TristanPay, dan notifikasi WhatsApp",
+  "scripts": {
+    "start": "bun src/index.js",
+    "dev": "bun --watch src/index.js",
+    "sync": "bun scripts/sync-services.mjs",
+    "test": "bun test/smoke.mjs",
+    "tunnel": "node scripts/provision-tunnel.mjs"
+  },
+  "engines": {
+    "bun": ">=1.1"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4"
+  }
+}
