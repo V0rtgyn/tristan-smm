@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { db, now, refCode } from './db.js';
+import { db, now, refCode, getSetting, setSetting } from './db.js';
 
 const env = (k, d = '') => process.env[k] ?? d;
 
@@ -41,6 +41,12 @@ export const CONFIG = {
     siteKey: env('TURNSTILE_SITE_KEY', ''),
     secretKey: env('TURNSTILE_SECRET_KEY', ''),
     required: Boolean(env('TURNSTILE_SITE_KEY', '') && env('TURNSTILE_SECRET_KEY', '')),
+    // Halaman tempat widget dipasang (login, register, forgot, deposit).
+    pages: env('TURNSTILE_PAGES', 'login,register,forgot').split(',').map((s) => s.trim()).filter(Boolean),
+  },
+  api: {
+    enabled: env('API_ENABLED', '1') !== '0',
+    rateLimitPerMin: Number(env('API_RATE_LIMIT_PER_MIN', '60')),
   },
   economy: {
     defaultMarkupPct: Number(env('DEFAULT_MARKUP_PCT', '30')),
@@ -205,13 +211,26 @@ export const unauthorized = (msg = 'Tidak diizinkan') => json({ ok: false, error
 
 /* ---------------------------------------------------------------------------
  * Cloudflare Turnstile — fail-open bila belum dikonfigurasi.
+ * Konfigurasi bisa dari .env atau diubah dari Admin Panel (settings).
  * ------------------------------------------------------------------------- */
+export function turnstileConfig() {
+  const siteKey = getSetting('turnstile_site_key', CONFIG.turnstile.siteKey) || '';
+  const secretKey = getSetting('turnstile_secret_key', CONFIG.turnstile.secretKey) || '';
+  const flag = getSetting('turnstile_enabled', CONFIG.turnstile.required ? '1' : '0');
+  const pages = (getSetting('turnstile_pages', CONFIG.turnstile.pages.join(',')) || '')
+    .split(',').map((s) => s.trim()).filter(Boolean);
+  return { siteKey, secretKey, required: Boolean(siteKey && secretKey && flag !== '0'), pages };
+}
+export function turnstileEnabled() {
+  return turnstileConfig().required;
+}
 export async function verifyTurnstile(token, ip) {
-  if (!CONFIG.turnstile.required) return { ok: true, skipped: true };
+  const cfg = turnstileConfig();
+  if (!cfg.required) return { ok: true, skipped: true };
   if (!token) return { ok: false, error: 'Verifikasi keamanan belum selesai. Muat ulang halaman.' };
   try {
     const form = new FormData();
-    form.append('secret', CONFIG.turnstile.secretKey);
+    form.append('secret', cfg.secretKey);
     form.append('response', String(token));
     if (ip) form.append('remoteip', ip);
     const res = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
@@ -224,6 +243,41 @@ export async function verifyTurnstile(token, ip) {
     console.error('Turnstile verify error:', e.message);
     return { ok: false, error: 'Gagal menghubungi layanan verifikasi.' };
   }
+}
+
+/* ---------------------------------------------------------------------------
+ * API key — token bearer per akun. Disimpan sebagai HMAC (bukan plaintext).
+ * ------------------------------------------------------------------------- */
+export function maskKey(key) {
+  return key.length <= 12 ? key : `${key.slice(0, 8)}…${key.slice(-4)}`;
+}
+export function apiKeyHash(key) {
+  return createHmac('sha256', CONFIG.sessionSecret).update(String(key)).digest('hex');
+}
+export function generateApiKey() {
+  return 'smm_' + Array.from({ length: 32 }, () => 'abcdef0123456789'[Math.floor(Math.random() * 16)]).join('');
+}
+export function createApiKey(userId, label = '') {
+  const key = generateApiKey();
+  db.query(`INSERT INTO api_keys (user_id, label, key_hash, key_prefix, created_at)
+    VALUES (?, ?, ?, ?, ?)`).run(userId, String(label).slice(0, 60), apiKeyHash(key), key.slice(0, 12), now());
+  return key;
+}
+export function apiKeysFor(userId) {
+  return db.query('SELECT * FROM api_keys WHERE user_id = ? ORDER BY id DESC').all(userId);
+}
+export function revokeApiKey(id, userId) {
+  db.query(`UPDATE api_keys SET status = 'revoked' WHERE id = ? AND user_id = ?`).run(id, userId);
+}
+export function userByApiKey(key) {
+  const hash = apiKeyHash(key);
+  const row = db.query(`
+    SELECT u.*, k.id AS api_key_id, k.status AS api_key_status FROM api_keys k
+    JOIN users u ON u.id = k.user_id WHERE k.key_hash = ?`).get(hash);
+  if (!row || row.api_key_status !== 'active' || row.status !== 'active') return null;
+  db.query('UPDATE api_keys SET last_used_at = ?, requests = requests + 1 WHERE id = ?')
+    .run(now(), row.api_key_id);
+  return row;
 }
 
 /* ---------------------------------------------------------------------------

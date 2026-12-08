@@ -19,7 +19,7 @@ export function dashboardHome({ user, orders, deposits, ledger, stats }) {
         <div class="tiny muted" style="margin-top:8px">Dari order</div></div>
     </div>
 
-    <div class="grid" style="grid-template-columns:1.6fr 1fr;gap:20px">
+    <div class="grid-split">
       <div>
         <div class="card">
           <div class="section-title">Pesanan Terbaru</div>
@@ -119,7 +119,7 @@ export function orderNewPage({ user, service }) {
   const sellRate = Math.round(service.rate * (1 + service.markup_pct / 100));
   const content = `
     <a class="btn btn-ghost btn-sm" href="/dashboard/services" style="margin-bottom:18px">← Kembali ke layanan</a>
-    <div class="grid" style="grid-template-columns:1.4fr 1fr;gap:20px">
+    <div class="grid-form">
       <div class="card">
         <h3 style="margin-bottom:4px">${esc(service.name)}</h3>
         <p class="small muted" style="margin-bottom:18px">${esc(service.category)} · ${service.type}</p>
@@ -195,7 +195,7 @@ export function ordersPage({ user, orders, status = 'all' }) {
 export function orderDetailPage({ user, order, category, platform }) {
   const content = `
     <a class="btn btn-ghost btn-sm" href="/dashboard/orders" style="margin-bottom:18px">← Semua pesanan</a>
-    <div class="grid" style="grid-template-columns:1.5fr 1fr;gap:20px">
+    <div class="grid-detail">
       <div class="card">
         <div class="between" style="margin-bottom:18px">
           <div><div class="mono muted small">${esc(order.code)}</div><h3 style="margin-top:4px">${esc(order.service_name)}</h3></div>
@@ -252,7 +252,7 @@ function progressBar(order) {
 
 export function depositPage({ user, deposits, minDep, maxDep }) {
   const content = `
-    <div class="grid" style="grid-template-columns:1fr 1.3fr;gap:20px">
+    <div class="grid-deposit">
       <div class="card glow">
         <div class="section-title">Deposit Saldo</div>
         <form method="post" action="/dashboard/deposit" id="depForm">
@@ -292,13 +292,13 @@ export function depositDetailPage({ user, deposit, qr }) {
   const paid = deposit.status === 'paid';
   const content = `
     <a class="btn btn-ghost btn-sm" href="/dashboard/deposit" style="margin-bottom:18px">← Kembali</a>
-    <div class="grid" style="grid-template-columns:1fr 1fr;gap:20px">
+    <div class="grid-half">
       <div class="card" style="text-align:center">
         ${paid ? `<div style="font-size:52px;margin:16px 0">✅</div><h3>Deposit Berhasil</h3>
           <p class="muted small" style="margin-top:8px">Saldo ${rupiah(deposit.amount)} sudah masuk ke akun Anda.</p>
           <a class="btn btn-primary" style="margin-top:18px" href="/dashboard/services">Mulai Pesan</a>`
         : `<div class="section-title" style="justify-content:center">Scan QRIS untuk Bayar</div>
-          <div style="background:#fff;border-radius:16px;padding:14px;display:inline-block;margin:10px 0;box-shadow:0 0 30px -8px rgba(34,211,238,.6)">
+          <div class="qr-box" style="background:#fff;border-radius:16px;padding:14px;display:inline-block;margin:10px 0;box-shadow:0 0 30px -8px rgba(34,211,238,.6)">
             ${qr ? `<img src="${qr}" alt="QRIS" style="width:240px;height:240px">` : `<div class="skeleton" style="width:240px;height:240px"></div>`}
           </div>
           <div class="muted small">Scan dengan aplikasi bank atau e-wallet</div>
@@ -351,7 +351,7 @@ export function profilePage({ user, error = '', ok = '' }) {
   const content = `
     ${error ? `<div class="alert error">${esc(error)}</div>` : ''}
     ${ok ? `<div class="alert ok">${esc(ok)}</div>` : ''}
-    <div class="grid" style="grid-template-columns:1fr 1fr;gap:20px">
+    <div class="grid-half">
       <div class="card">
         <div class="section-title">Data Profil</div>
         <form method="post" action="/dashboard/profile">
@@ -381,7 +381,7 @@ export function profilePage({ user, error = '', ok = '' }) {
   return dashShell({ user, active: 'profile', title: 'Profil & Keamanan', subtitle: 'Kelola data dan keamanan akun', content });
 }
 
-export function adminPage({ user, stats, users, orders, deposits, services, lastSync, fypBalance }) {
+export function adminPage({ user, stats, users, orders, deposits, services, lastSync, fypBalance, apiStats = null, apiKeys = [], turnstile = null }) {
   const content = `
     <div class="grid grid-4" style="margin-bottom:24px">
       <div class="card stat"><div class="k">Pengguna</div><div class="v tnum">${stats.users}</div></div>
@@ -426,6 +426,51 @@ export function adminPage({ user, stats, users, orders, deposits, services, last
           <tbody>${deposits.map(d => `<tr><td class="mono tiny">${esc(d.code)}</td><td>${statusBadge(d.status)}</td><td class="tnum">${rupiah(d.amount)}</td></tr>`).join('')}</tbody>
         </table></div>
       </div>
-    </div>`;
+    </div>
+
+    ${turnstile ? `<div class="grid-half" style="gap:20px;margin-top:20px">
+      <div class="card">
+        <div class="section-title">Cloudflare Turnstile</div>
+        <p class="small muted" style="margin-bottom:12px">
+          ${turnstile.enabled
+            ? `<span class="badge completed">Aktif</span> Verifikasi keamanan tampil di form login, daftar, dan lupa sandi.`
+            : `<span class="badge pending">Nonaktif</span> Isi Site Key & Secret Key lalu aktifkan untuk memasang captcha.`}
+        </p>
+        <form method="post" action="/admin/turnstile">
+          <div class="field"><label>Site Key</label>
+            <input name="site_key" placeholder="0x4AAAAAAA…" value="${turnstile.siteKey ? esc(turnstile.siteKey) : ''}">
+            <span class="tiny muted">${turnstile.siteKey ? 'Tersimpan: ' + esc(turnstile.siteKey) : 'Ambil dari dashboard Cloudflare → Turnstile.'}</span>
+          </div>
+          <div class="field"><label>Secret Key</label>
+            <input name="secret_key" type="password" placeholder="${turnstile.hasSecret ? '•••••••• (biarkan kosong untuk tetap)' : '0x4AAAAAAA…'}" autocomplete="off">
+          </div>
+          <div class="field"><label class="between" style="margin:0"><span>Aktifkan Turnstile</span>
+            <span><input type="checkbox" name="enabled" value="1" ${turnstile.enabled ? 'checked' : ''} style="width:auto"></span></label>
+          </div>
+          <button class="btn btn-primary" type="submit">Simpan Pengaturan</button>
+        </form>
+      </div>
+      <div class="card">
+        <div class="section-title">Statistik API</div>
+        <div class="between" style="padding:9px 0;border-bottom:1px solid var(--line)"><span class="muted small">Total API Key</span><span class="tnum">${apiStats ? apiStats.keys : 0}</span></div>
+        <div class="between" style="padding:9px 0;border-bottom:1px solid var(--line)"><span class="muted small">Key Aktif</span><span class="tnum">${apiStats ? apiStats.active : 0}</span></div>
+        <div class="between" style="padding:9px 0"><span class="muted small">Permintaan Tercatat</span><span class="tnum">${apiStats ? apiStats.calls : 0}</span></div>
+        <a class="btn btn-ghost btn-sm btn-block" style="margin-top:14px" href="/docs/api">Buka Dokumentasi API ${ICONS.external}</a>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:20px">
+      <div class="section-title">API Key Terbaru</div>
+      ${apiKeys.length ? `<div class="table-wrap"><table class="table">
+        <thead><tr><th>Pengguna</th><th>Label</th><th>Prefix</th><th>Status</th><th>Permintaan</th></tr></thead>
+        <tbody>${apiKeys.map(k => `<tr>
+          <td class="tiny">${esc(k.email)}</td>
+          <td class="small">${esc(k.label || '—')}</td>
+          <td class="mono tiny">${esc(k.key_prefix)}…</td>
+          <td><span class="badge ${k.status === 'active' ? 'completed' : 'failed'}">${k.status === 'active' ? 'Aktif' : 'Dicabut'}</span></td>
+          <td class="tnum">${k.requests}</td>
+        </tr>`).join('')}</tbody></table></div>`
+        : `<div class="empty"><div class="ic">🔑</div>Belum ada API key yang dibuat pengguna.</div>`}
+    </div>` : ''}`;
   return dashShell({ user, active: 'admin', title: 'Admin Panel', subtitle: 'Kelola panel, katalog, dan pengguna', content });
 }

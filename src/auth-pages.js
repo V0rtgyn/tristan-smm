@@ -1,11 +1,12 @@
 import { CONFIG, esc } from './lib.js';
-import { page, flashFromQuery } from './layout.js';
+import { page, flashFromQuery, turnstileWidget, TURNSTILE_GUARD_JS } from './layout.js';
 
-function authShell({ title, heading, sub, form, csrf = '' }) {
+function authShell({ title, heading, sub, form, csrf = '', turnstile = null }) {
   return page({
     title,
     bodyClass: 'auth',
     csrf,
+    turnstile,
     head: `.toast-wrap{}`,
     body: `<div class="auth-wrap">
       <div class="auth-side">
@@ -33,14 +34,15 @@ function authShell({ title, heading, sub, form, csrf = '' }) {
   });
 }
 
-export function loginPage(req, { error = '', ok = '', csrf = '' } = {}) {
+export function loginPage(req, { error = '', ok = '', csrf = '', turnstile = null } = {}) {
   const url = new URL('http://x' + (req?.url?.replace(/^https?:\/\/[^/]+/, '') || ''));
   const form = `
     ${error ? `<div class="alert error">${esc(error)}</div>` : ''}
     ${ok ? `<div class="alert ok">${esc(ok)}</div>` : ''}
     ${flashFromQuery(url)}
-    <form method="post" action="/login">
+    <form method="post" action="/login" id="loginForm">
       <input type="hidden" name="csrf" value="${csrf}">
+      ${turnstileWidget(turnstile, 'login')}
       <div class="field"><label>Email</label><input type="email" name="email" required autofocus autocomplete="email" placeholder="anda@email.com"></div>
       <div class="field"><label>Kata Sandi</label><input type="password" name="password" required autocomplete="current-password" placeholder="••••••••"></div>
       <div class="between" style="margin-bottom:18px"><label class="row small" style="gap:7px;color:var(--muted)"><input type="checkbox" name="remember" checked style="width:auto"> Ingat saya</label>
@@ -48,16 +50,18 @@ export function loginPage(req, { error = '', ok = '', csrf = '' } = {}) {
       <button class="btn btn-primary btn-block btn-lg" type="submit">Masuk</button>
     </form>
     <div class="auth-links"><span class="muted">Belum punya akun?</span><a href="/register">Daftar gratis</a></div>`;
-  return authShell({ title: 'Masuk', heading: 'Selamat datang kembali', sub: 'Masuk untuk mengelola pesanan dan saldo Anda.', form, csrf });
+  return authShell({ title: 'Masuk', heading: 'Selamat datang kembali', sub: 'Masuk untuk mengelola pesanan dan saldo Anda.', form, csrf, turnstile }) +
+    `<script>${TURNSTILE_GUARD_JS('loginForm')}</script>`;
 }
 
-export function registerPage(req, { error = '', ok = '', values = {}, csrf = '' } = {}) {
+export function registerPage(req, { error = '', ok = '', values = {}, csrf = '', turnstile = null } = {}) {
   const v = (k) => esc(values[k] || '');
   const form = `
     ${error ? `<div class="alert error">${esc(error)}</div>` : ''}
     ${ok ? `<div class="alert ok">${esc(ok)}</div>` : ''}
     <form method="post" action="/register" id="regForm">
       <input type="hidden" name="csrf" value="${csrf}">
+      ${turnstileWidget(turnstile, 'register')}
       <input type="hidden" name="step" value="otp">
       <div class="field"><label>Nama Lengkap</label><input name="name" required value="${v('name')}" placeholder="Nama Anda"></div>
       <div class="field"><label>Email</label><input type="email" name="email" required value="${v('email')}" placeholder="anda@email.com" autocomplete="email"></div>
@@ -91,7 +95,7 @@ async function sendOtp(){
   if(!name||!email||!phone||password.length<6){toast('Lengkapi data dengan benar dulu');return;}
   const btn=document.getElementById('otpSend');btn.disabled=true;btn.textContent='Mengirim...';
   try{
-    const r=await post('/api/otp/send',{name,email,phone,csrf:form.csrf.value});
+    const r=await post('/api/otp/send',{name,email,phone,csrf:form.csrf.value,'cf-turnstile-response':(document.querySelector('[name="cf-turnstile-response"]')||{}).value||''});
     if(r.ok){toast('Kode OTP dikirim ke WhatsApp'); otpReady=true; document.getElementById('regBtn').disabled=false;
       document.getElementById('otpHint').textContent='Masukkan kode 6 digit dari WhatsApp.'; form.otp.focus();}
     else{toast(r.error||'Gagal mengirim OTP','error');}
@@ -105,16 +109,17 @@ document.querySelector('#regForm input[name=phone]').addEventListener('blur',()=
   const f=document.getElementById('regForm');
   if(f.phone.value.trim()){document.getElementById('otpField').style.display='flex';}
 });`;
-  return authShell({ title: 'Daftar', heading: 'Buat akun gratis', sub: 'Verifikasi WhatsApp, mulai dalam 5 menit.', form, csrf }) +
-    `<script>${script}</script>`;
+  return authShell({ title: 'Daftar', heading: 'Buat akun gratis', sub: 'Verifikasi WhatsApp, mulai dalam 5 menit.', form, csrf, turnstile }) +
+    `<script>${script}${TURNSTILE_GUARD_JS('regForm')}</script>`;
 }
 
-export function forgotPage({ error = '', ok = '', csrf = '' } = {}) {
+export function forgotPage({ error = '', ok = '', csrf = '', turnstile = null } = {}) {
   const form = `
     ${error ? `<div class="alert error">${esc(error)}</div>` : ''}
     ${ok ? `<div class="alert ok">${esc(ok)}</div>` : ''}
     <form method="post" action="/forgot" id="fgForm">
       <input type="hidden" name="csrf" value="${csrf}">
+      ${turnstileWidget(turnstile, 'forgot')}
       <div class="field"><label>Email terdaftar</label><input type="email" name="email" required placeholder="anda@email.com"></div>
       <div class="field" id="otpField" style="display:none"><label>Kode OTP WhatsApp</label>
         <div class="row" style="gap:8px"><input name="otp" inputmode="numeric" maxlength="6" style="letter-spacing:.4em;text-align:center;font-family:var(--mono)">
@@ -128,7 +133,7 @@ async function sendReset(){
   const f=document.getElementById('fgForm');
   const email=f.email.value.trim();
   if(!email){toast('Isi email dulu');return;}
-  const r=await fetch('/api/otp/forgot',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,csrf:f.csrf.value})}).then(x=>x.json()).catch(()=>null);
+  const r=await fetch('/api/otp/forgot',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,csrf:f.csrf.value,'cf-turnstile-response':(document.querySelector('[name="cf-turnstile-response"]')||{}).value||''})}).then(x=>x.json()).catch(()=>null);
   if(r?.ok){toast('Kode OTP dikirim ke WhatsApp terdaftar');document.getElementById('pwField').style.display='flex';document.getElementById('fgBtn').disabled=false;}
   else toast(r?.error||'Gagal mengirim kode','error');
 }
@@ -137,5 +142,5 @@ f.email.addEventListener('blur',()=>{ if(f.email.value.trim()) document.getEleme
 f.addEventListener('submit',e=>{
   if(document.getElementById('pwField').style.display==='none'){e.preventDefault();document.getElementById('otpField').style.display='flex';sendReset();}
 });`;
-  return authShell({ title: 'Lupa Sandi', heading: 'Reset kata sandi', sub: 'Kirim OTP ke WhatsApp terdaftar.', form, csrf }) + `<script>${script}</script>`;
+  return authShell({ title: 'Lupa Sandi', heading: 'Reset kata sandi', sub: 'Kirim OTP ke WhatsApp terdaftar.', form, csrf, turnstile }) + `<script>${script}${TURNSTILE_GUARD_JS('fgForm')}</script>`;
 }

@@ -2,6 +2,7 @@ import {
   CONFIG, sessionUser, createSession, destroySession, verifyPassword, hashPassword,
   json, esc, rupiah, createUser, qrDataUrl, verifyTurnstile, csrfToken, csrfOk,
   userByEmail, userById, adjustBalance, normalizePhone, saveOtp, verifyOtp, verifyTpSignature,
+  turnstileConfig, createApiKey, apiKeysFor, revokeApiKey,
 } from './lib.js';
 import { db, now, getSetting, setSetting } from './db.js';
 import * as services from './services.js';
@@ -15,6 +16,8 @@ import {
   depositPage, depositDetailPage, walletPage, profilePage, adminPage,
 } from './pages.js';
 import { seed } from './seed.js';
+import { handleApi, apiDocsModel } from './api.js';
+import { apiDocsPage, apiKeysPage } from './api-pages.js';
 
 /* ---------------------------------------------------------------------------
  * Utilitas request
@@ -117,6 +120,18 @@ export async function handle(req) {
   }
   if (path === '/webhook/tristanpay' && method === 'GET') return json({ ok: true });
 
+  // ---------- Dokumentasi API ----------
+  if (path === '/docs/api' && method === 'GET') {
+    const { user } = await auth(req);
+    return html(apiDocsPage(apiDocsModel(), user));
+  }
+
+  // ---------- Public API (v1 REST + v2 panel klasik) ----------
+  if (path === '/api/v2' || path.startsWith('/api/v1')) {
+    const res = await handleApi(req, url, path);
+    if (res) return res;
+  }
+
   // ---------- Public ----------
   if (path === '/' && method === 'GET') {
     const { user } = await auth(req);
@@ -128,7 +143,12 @@ export async function handle(req) {
     const { user } = await auth(req);
     if (user) return redirect('/dashboard');
     const csrf = csrfGuard(req);
-    const page = path === '/login' ? loginPage(req, { csrf }) : path === '/register' ? registerPage(req, { csrf }) : forgotPage({ csrf });
+    const tsc = turnstileConfig();
+    const key = path.slice(1);
+    const ts = tsc.required && tsc.pages.includes(key) ? tsc : null;
+    const page = path === '/login' ? loginPage(req, { csrf, turnstile: ts })
+      : path === '/register' ? registerPage(req, { csrf, turnstile: ts })
+      : forgotPage({ csrf, turnstile: ts });
     return html(page, 200, [setCsrfCookie(csrf)]);
   }
 
@@ -142,6 +162,8 @@ export async function handle(req) {
   if (path === '/api/otp/send' && method === 'POST') {
     const body = await readBody(req);
     if (!csrfOk({ ...req, body })) return json({ ok: false, error: 'Sesi kedaluwarsa. Muat ulang halaman.' }, 403);
+    const ts = await verifyTurnstile(body['cf-turnstile-response'], clientIp(req));
+    if (!ts.ok) return json({ ok: false, error: ts.error });
     const phone = normalizePhone(body.phone);
     const email = String(body.email || '').trim().toLowerCase();
     if (!/^62\d{8,14}$/.test(phone)) return json({ ok: false, error: 'Nomor WhatsApp tidak valid' });
@@ -160,6 +182,8 @@ export async function handle(req) {
   if (path === '/api/otp/forgot' && method === 'POST') {
     const body = await readBody(req);
     if (!csrfOk({ ...req, body })) return json({ ok: false, error: 'Sesi kedaluwarsa.' }, 403);
+    const ts = await verifyTurnstile(body['cf-turnstile-response'], clientIp(req));
+    if (!ts.ok) return json({ ok: false, error: ts.error });
     const email = String(body.email || '').trim().toLowerCase();
     const user = userByEmail(email);
     if (!user) return json({ ok: false, error: 'Email tidak terdaftar.' });
@@ -174,14 +198,17 @@ export async function handle(req) {
   // ---------- Login POST ----------
   if (path === '/login' && method === 'POST') {
     const body = await readBody(req);
-    if (!csrfOk({ ...req, body })) return html(loginPage(req, { error: 'Sesi kedaluwarsa. Coba lagi.', csrf: body.csrf }), 403);
+    const tsc = turnstileConfig();
+    const tsPage = tsc.required && tsc.pages.includes('login') ? tsc : null;
+    const tsErr = (msg) => html(loginPage(req, { error: msg, csrf: body.csrf, turnstile: tsPage }), 400);
+    if (!csrfOk({ ...req, body })) return tsErr('Sesi kedaluwarsa. Coba lagi.');
     const ts = await verifyTurnstile(body['cf-turnstile-response'], clientIp(req));
-    if (!ts.ok) return html(loginPage(req, { error: ts.error, csrf: body.csrf }), 400);
+    if (!ts.ok) return tsErr(ts.error);
     const user = userByEmail(String(body.email || '').trim());
     if (!user || !(await verifyPassword(body.password, user.password_hash))) {
-      return html(loginPage(req, { error: 'Email atau kata sandi salah.', csrf: body.csrf }), 401);
+      return html(loginPage(req, { error: 'Email atau kata sandi salah.', csrf: body.csrf, turnstile: tsPage }), 401);
     }
-    if (user.status !== 'active') return html(loginPage(req, { error: 'Akun Anda dinonaktifkan.', csrf: body.csrf }), 403);
+    if (user.status !== 'active') return html(loginPage(req, { error: 'Akun Anda dinonaktifkan.', csrf: body.csrf, turnstile: tsPage }), 403);
     const token = createSession(user.id);
     return redirect('/dashboard', { 'Set-Cookie': setCookie('smm_session', token, { maxAge: CONFIG.sessionTtlDays * 86400 }) });
   }
@@ -190,12 +217,14 @@ export async function handle(req) {
   if (path === '/register' && method === 'POST') {
     const body = await readBody(req);
     const values = { name: body.name, email: body.email, phone: body.phone };
-    if (!csrfOk({ ...req, body })) return html(registerPage(req, { error: 'Sesi kedaluwarsa. Muat ulang halaman.', csrf: body.csrf, values }), 403);
+    const tsc = turnstileConfig();
+    const tsPage = tsc.required && tsc.pages.includes('register') ? tsc : null;
+    if (!csrfOk({ ...req, body })) return html(registerPage(req, { error: 'Sesi kedaluwarsa. Muat ulang halaman.', csrf: body.csrf, values, turnstile: tsPage }), 403);
     const name = String(body.name || '').trim();
     const email = String(body.email || '').trim().toLowerCase();
     const phone = normalizePhone(body.phone);
     const password = String(body.password || '');
-    const fail = (msg) => html(registerPage(req, { error: msg, csrf: body.csrf, values }), 400);
+    const fail = (msg) => html(registerPage(req, { error: msg, csrf: body.csrf, values, turnstile: tsPage }), 400);
     if (name.length < 2) return fail('Nama minimal 2 karakter.');
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return fail('Email tidak valid.');
     if (!/^62\d{8,14}$/.test(phone)) return fail('Nomor WhatsApp tidak valid.');
@@ -214,14 +243,16 @@ export async function handle(req) {
   // ---------- Forgot POST ----------
   if (path === '/forgot' && method === 'POST') {
     const body = await readBody(req);
-    if (!csrfOk({ ...req, body })) return html(forgotPage({ error: 'Sesi kedaluwarsa.', csrf: body.csrf }), 403);
+    const tsc = turnstileConfig();
+    const tsPage = tsc.required && tsc.pages.includes('forgot') ? tsc : null;
+    if (!csrfOk({ ...req, body })) return html(forgotPage({ error: 'Sesi kedaluwarsa.', csrf: body.csrf, turnstile: tsPage }), 403);
     const email = String(body.email || '').trim().toLowerCase();
     const user = userByEmail(email);
-    if (!user) return html(forgotPage({ error: 'Email tidak terdaftar.', csrf: body.csrf }), 404);
+    if (!user) return html(forgotPage({ error: 'Email tidak terdaftar.', csrf: body.csrf, turnstile: tsPage }), 404);
     const phone = normalizePhone(user.phone);
     const otpCheck = verifyOtp({ phone, code: body.otp, purpose: 'reset' });
-    if (!otpCheck.ok) return html(forgotPage({ error: otpCheck.error, csrf: body.csrf }), 400);
-    if (String(body.password || '').length < 6) return html(forgotPage({ error: 'Kata sandi baru minimal 6 karakter.', csrf: body.csrf }), 400);
+    if (!otpCheck.ok) return html(forgotPage({ error: otpCheck.error, csrf: body.csrf, turnstile: tsPage }), 400);
+    if (String(body.password || '').length < 6) return html(forgotPage({ error: 'Kata sandi baru minimal 6 karakter.', csrf: body.csrf, turnstile: tsPage }), 400);
     const hash = await hashPassword(body.password);
     db.query('UPDATE users SET password_hash = ? WHERE id = ?').run(hash, user.id);
     db.query('DELETE FROM sessions WHERE user_id = ?').run(user.id);
@@ -329,6 +360,28 @@ export async function handle(req) {
       return html(depositDetailPage({ user, deposit: dep, qr }), 200, [cookieHeader]);
     }
 
+    // --- API keys ---
+    if (path === '/dashboard/api' && method === 'GET') {
+      const newKey = url.searchParams.get('key') || '';
+      return html(apiKeysPage({ user, keys: apiKeysFor(user.id), newKey }), 200, [cookieHeader]);
+    }
+    if (path === '/dashboard/api' && method === 'POST') {
+      const body = await readBody(req);
+      if (!csrfOk({ ...req, body })) return redirectWith('/dashboard/api', { err: 'Sesi kedaluwarsa.' });
+      if (apiKeysFor(user.id).filter((k) => k.status === 'active').length >= 4) {
+        return redirectWith('/dashboard/api', { err: 'Maksimal 4 API key aktif per akun.' });
+      }
+      const key = createApiKey(user.id, String(body.label || '').trim());
+      return redirectWith('/dashboard/api', { key });
+    }
+    const revoke = path.match(/^\/dashboard\/api\/(\d+)\/revoke$/);
+    if (revoke && method === 'POST') {
+      const body = await readBody(req);
+      if (!csrfOk({ ...req, body })) return redirectWith('/dashboard/api', { err: 'Sesi kedaluwarsa.' });
+      revokeApiKey(Number(revoke[1]), user.id);
+      return redirectWith('/dashboard/api', { ok: 'API key dicabut.' });
+    }
+
     // --- Wallet ---
     if (path === '/dashboard/wallet' && method === 'GET') {
       return html(walletPage({ user, ledger: services.ledgerFor(user.id, 200), deposits: services.userDeposits(user.id, 200), orders: services.userOrders(user.id, 300) }), 200, [cookieHeader]);
@@ -378,13 +431,36 @@ export async function handle(req) {
         const svcCount = db.query('SELECT COUNT(*) n FROM services WHERE active = 1').get().n;
         let fypBalance = null;
         if (fyp.isEnabled()) { try { const b = await fyp.balance(); fypBalance = b?.balance ? `${Number(b.balance).toLocaleString('id-ID')} ${b.currency || ''}`.trim() : null; } catch {} }
-        return html(adminPage({ user, stats, users, orders, deposits, services: svcCount, lastSync: services.lastSyncAt(), fypBalance }), 200, [cookieHeader]);
+        const tsc = turnstileConfig();
+        const apiStats = {
+          keys: db.query('SELECT COUNT(*) n FROM api_keys').get().n,
+          active: db.query("SELECT COUNT(*) n FROM api_keys WHERE status = 'active'").get().n,
+          calls: db.query('SELECT COUNT(*) n FROM api_logs').get().n,
+        };
+        const apiKeys = db.query(`SELECT k.*, u.email FROM api_keys k JOIN users u ON u.id = k.user_id ORDER BY k.id DESC LIMIT 12`).all();
+        const turnstile = { enabled: tsc.required, siteKey: tsc.siteKey ? tsc.siteKey.slice(0, 8) + '…' : '', hasSecret: Boolean(tsc.secretKey) };
+        return html(adminPage({ user, stats, users, orders, deposits, services: svcCount, lastSync: services.lastSyncAt(), fypBalance, apiStats, apiKeys, turnstile }), 200, [cookieHeader]);
       }
       if (path === '/admin/sync' && method === 'POST') {
         const body = await readBody(req);
         if (!csrfOk({ ...req, body })) return redirectWith('/admin', { err: 'Sesi kedaluwarsa.' });
         try { const r = await services.syncServices(); return redirectWith('/admin', { ok: `Sinkron selesai: ${r.added} baru, ${r.updated} diperbarui.` }); }
         catch (e) { return redirectWith('/admin', { err: `Sinkron gagal: ${e.message}` }); }
+      }
+      if (path === '/admin/turnstile' && method === 'POST') {
+        const body = await readBody(req);
+        if (!csrfOk({ ...req, body })) return redirectWith('/admin', { err: 'Sesi kedaluwarsa.' });
+        const siteKey = String(body.site_key || '').trim();
+        const secretInput = String(body.secret_key || '').trim();
+        const existing = turnstileConfig();
+        const secretKey = secretInput || existing.secretKey;
+        setSetting('turnstile_site_key', siteKey);
+        setSetting('turnstile_secret_key', secretKey);
+        setSetting('turnstile_enabled', body.enabled === '1' ? '1' : '0');
+        const okMsg = siteKey && secretKey && body.enabled === '1'
+          ? 'Turnstile diaktifkan. Verifikasi keamanan kini berlaku di form login/daftar/lupa.'
+          : 'Turnstile dinonaktifkan.';
+        return redirectWith('/admin', { ok: okMsg });
       }
       if (path === '/admin/markup' && method === 'POST') {
         const body = await readBody(req);

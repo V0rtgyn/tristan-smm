@@ -21,6 +21,17 @@ dengan **Bun** dan di-deploy di Proxmox (CT 161) melalui **Cloudflare Tunnel**.
 - Reset kata sandi via OTP WhatsApp
 - Sesi httpOnly di SQLite, CSRF double-submit, Turnstile opsional (fail-open bila belum diisi)
 - Peran `admin` dan `member`
+- **Cloudflare Turnstile** dapat diaktifkan/dimatikan dari Admin Panel tanpa restart:
+  widget muncul di form login, daftar, dan lupa sandi; verifikasi di sisi server memakai
+  `siteverify` dan menolak token kosong. Konfigurasi lewat `.env` atau Admin → Turnstile.
+
+### API publik & dokumentasi
+- **REST API v1** (`/api/v1/*`) dan **API v2** format panel SMM klasik (`POST /api/v2`, field `key` + `action`)
+- Autentikasi `X-Api-Key: smm_…` atau `Authorization: Bearer smm_…`; key disimpan sebagai HMAC di database
+- Endpoint: profil, saldo, daftar/detail layanan, buat pesanan, status & refill, pembatalan + refund, deposit QRIS, riwayat deposit, sinkron & statistik (admin)
+- Rate limit per key (default 60 permintaan/menit) dengan header `X-RateLimit-*`, log permintaan, CORS terbuka
+- Halaman dokumentasi interaktif di **`/docs/api`** (contoh curl, kode status, tabel endpoint)
+- Pengelolaan API key mandiri di **Dashboard → API & Integrasi** (maks. 4 key aktif, cabut kapan saja)
 
 ### Dashboard pengguna
 - Ringkasan saldo, pesanan aktif/selesai, total belanja, mutasi saldo
@@ -65,11 +76,13 @@ src/
   landing.js        landing page
   auth-pages.js     login/daftar/lupa sandi
   pages.js          halaman dashboard & admin
+  api.js            API publik v1 (REST) + v2 (panel klasik), rate limit, log
+  api-pages.js      dokumentasi /docs/api + pengelolaan API key
   seed.js           admin + katalog demo (bila FYP nonaktif)
 scripts/
   provision-tunnel.mjs   buat tunnel + DNS smm.tristan.center
 test/
-  smoke.mjs / auth-flow.mjs / integration.mjs / webhook.mjs / order-flow.mjs
+  smoke.mjs / auth-flow.mjs / csrf-flow.mjs / integration.mjs / order-flow.mjs / webhook.mjs
 deploy/
   smm.service
 deploy.sh            kirim ke CT 161 + restart + health check

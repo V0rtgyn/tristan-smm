@@ -3,7 +3,7 @@ import { THEME_CSS, APP_JS } from './theme.js';
 
 export const ICONS = {
   home: '◈', services: '❖', deposit: '◇', orders: '▤', wallet: '▣', profile: '◉',
-  admin: '⚙', logout: '⏻', stats: '▦', users: '♟', catalog: '☰', settings: '⚒',
+  admin: '⚙', logout: '⏻', stats: '▦', users: '♟', catalog: '☰', settings: '⚒', code: '</>',
   plus: '＋', search: '⌕', copy: '⧉', check: '✓', arrow: '→', external: '↗',
   instagram: '◉', tiktok: '♪', youtube: '▶', facebook: 'f', twitter: '𝕏', telegram: '✈',
   shopee: '🛍', threads: '@', whatsapp: '✆', other: '✦', bell: '◔',
@@ -22,7 +22,10 @@ export function flashFromQuery(url) {
   return out;
 }
 
-export function page({ title, body, head = '', bodyClass = '', script = '', csrf = '' }) {
+export function page({ title, body, head = '', bodyClass = '', script = '', csrf = '', turnstile = null }) {
+  const tsHead = turnstile?.siteKey
+    ? `<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>`
+    : '';
   return `<!DOCTYPE html>
 <html lang="id" data-theme="dark">
 <head>
@@ -36,6 +39,7 @@ export function page({ title, body, head = '', bodyClass = '', script = '', csrf
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='24' fill='%230b1120'/><text x='50' y='70' font-size='56' text-anchor='middle' fill='%2322d3ee' font-family='sans-serif' font-weight='900'>T</text></svg>">
+${tsHead}
 <style>${THEME_CSS}${head}</style>
 </head>
 <body class="${bodyClass}">
@@ -45,27 +49,57 @@ ${body}
 </html>`;
 }
 
+/** Widget Cloudflare Turnstile (tampil hanya bila dikonfigurasi). */
+export function turnstileWidget(turnstile, action = '') {
+  if (!turnstile?.siteKey) return '';
+  return `<div class="ts-wrap" style="margin-bottom:16px;display:flex;justify-content:center">
+    <div class="cf-turnstile" data-sitekey="${esc(turnstile.siteKey)}"${action ? ` data-action="${esc(action)}"` : ''} data-theme="dark"></div>
+  </div>`;
+}
+
+/** Skrip yang menunggu Turnstile selesai sebelum form dikirim. */
+export const TURNSTILE_GUARD_JS = (formId) => `
+document.getElementById('${formId}')?.addEventListener('submit',function(e){
+  if(!document.querySelector('.cf-turnstile')) return;
+  const inp=this.querySelector('[name="cf-turnstile-response"]');
+  if(!inp||!inp.value){e.preventDefault();if(typeof toast==='function')toast('Selesaikan verifikasi keamanan dulu','error');}
+},true);`;
+
 export function nav(user, active = '') {
   const authed = Boolean(user);
+  const links = `
+      <a href="/#layanan">Layanan</a>
+      <a href="/#cara">Cara Kerja</a>
+      <a href="/#harga">Harga</a>
+      <a href="/#faq">FAQ</a>`;
   return `<header class="nav">
   <div class="wrap nav-inner">
     <a class="brand" href="/">
       <span class="logo">T</span>
       <span>${esc(CONFIG.brand.replace('Tristan ', ''))}<small>Tristan Panel</small></span>
     </a>
-    <nav class="nav-links">
-      <a href="/#layanan">Layanan</a>
-      <a href="/#cara">Cara Kerja</a>
-      <a href="/#harga">Harga</a>
-      <a href="/#faq">FAQ</a>
-    </nav>
+    <nav class="nav-links">${links}<a href="/docs/api">API</a></nav>
     <div class="nav-cta">
       ${authed
         ? `<a class="btn btn-soft btn-sm" href="/dashboard">Dashboard</a>`
         : `<a class="btn btn-ghost btn-sm" href="/login">Masuk</a>
            <a class="btn btn-primary btn-sm" href="/register">Daftar Gratis</a>`}
     </div>
+    <button class="nav-burger" id="navBurger" type="button" onclick="toggleNav()" aria-label="Menu" aria-expanded="false">☰</button>
   </div>
+  <nav class="nav-mobile" id="navMobile" aria-label="Menu mobile">
+    <a class="m-item" href="/#layanan">Layanan</a>
+    <a class="m-item" href="/#cara">Cara Kerja</a>
+    <a class="m-item" href="/#harga">Harga</a>
+    <a class="m-item" href="/#faq">FAQ</a>
+    <a class="m-item" href="/docs/api">API Docs</a>
+    <div class="m-actions">
+      ${authed
+        ? `<a class="btn btn-soft" href="/dashboard">Dashboard</a>`
+        : `<a class="btn btn-ghost" href="/login">Masuk</a>
+           <a class="btn btn-primary" href="/register">Daftar Gratis</a>`}
+    </div>
+  </nav>
 </header>`;
 }
 
@@ -97,6 +131,7 @@ export function footer() {
         <a href="mailto:${esc(CONFIG.supportEmail)}">${esc(CONFIG.supportEmail)}</a>
         ${CONFIG.supportWa ? `<a href="https://wa.me/${esc(CONFIG.supportWa)}" target="_blank" rel="noopener">WhatsApp Support</a>` : ''}
         <a href="/#faq">FAQ</a>
+        <a href="/docs/api">API & Developer</a>
       </div>
     </div>
     <div class="footer-bottom">
@@ -112,6 +147,7 @@ export function sidebar(user, active) {
   const link = (href, icon, label, key) =>
     `<a class="side-link ${active === key ? 'active' : ''}" href="${href}"><span class="ic">${icon}</span>${label}</a>`;
   return `<aside class="sidebar">
+    <button class="sidebar-close" type="button" onclick="toggleSidebar()" aria-label="Tutup menu">✕</button>
     <a class="brand" href="/"><span class="logo">T</span><span>${esc(CONFIG.brand.replace('Tristan ', ''))}<small>Dashboard</small></span></a>
     ${link('/dashboard', ICONS.home, 'Ringkasan', 'home')}
     ${link('/dashboard/services', ICONS.services, 'Layanan', 'services')}
@@ -119,6 +155,7 @@ export function sidebar(user, active) {
     ${link('/dashboard/orders', ICONS.orders, 'Pesanan', 'orders')}
     ${link('/dashboard/wallet', ICONS.wallet, 'Dompet & Riwayat', 'wallet')}
     ${link('/dashboard/profile', ICONS.profile, 'Profil & Keamanan', 'profile')}
+    ${link('/dashboard/api', ICONS.code, 'API & Integrasi', 'api')}
     ${isAdmin ? `<div class="side-sep"></div>
     ${link('/admin', ICONS.admin, 'Admin Panel', 'admin')}` : ''}
     <div class="side-foot">
@@ -129,10 +166,11 @@ export function sidebar(user, active) {
       </div>
       <a class="side-link" href="/logout"><span class="ic">${ICONS.logout}</span>Keluar</a>
     </div>
-  </aside>`;
+  </aside>
+  <div class="sidebar-backdrop" onclick="toggleSidebar()"></div>`;
 }
 
-export function dashShell({ user, active, title, subtitle, headerExtra = '', content, script = '', csrf }) {
+export function dashShell({ user, active, title, subtitle, headerExtra = '', content, script = '', csrf, turnstile = null }) {
   const body = `<div class="app">
     ${sidebar(user, active)}
     <main class="main">
@@ -147,7 +185,7 @@ export function dashShell({ user, active, title, subtitle, headerExtra = '', con
       ${content}
     </main>
   </div>`;
-  return page({ title, body, script, csrf });
+  return page({ title, body, script, csrf, turnstile });
 }
 
 export const STATUS_LABEL_ID = {
