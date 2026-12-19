@@ -381,8 +381,14 @@ export function profilePage({ user, error = '', ok = '' }) {
   return dashShell({ user, active: 'profile', title: 'Profil & Keamanan', subtitle: 'Kelola data dan keamanan akun', content });
 }
 
-export function adminPage({ user, stats, users, orders, deposits, services, lastSync, fypBalance, apiStats = null, apiKeys = [], turnstile = null }) {
+export function adminPage({ user, stats, users, orders, deposits, services, lastSync, fypBalance, fypRaw, apiStats = null, apiKeys = [], turnstile = null }) {
+  const fypLow = fypRaw != null && Number(fypRaw) < 50_000;
+  const fypWarn = fypLow ? `<div class="alert error" style="margin-bottom:20px">
+      <b>Saldo penyedia (FYP) ${fypRaw === 0 ? 'kosong' : 'rendah'}${fypBalance ? ' — sisa ' + esc(fypBalance) : ''}.</b>
+      Semua pesanan baru akan gagal dan otomatis dikembalikan ke saldo pengguna. Top up akun di <span class="mono">fyp.id</span> sekarang.
+    </div>` : '';
   const content = `
+    ${fypWarn}
     <div class="grid grid-4" style="margin-bottom:24px">
       <div class="card stat"><div class="k">Pengguna</div><div class="v tnum">${stats.users}</div></div>
       <div class="card stat"><div class="k">Total Pesanan</div><div class="v tnum">${stats.orders}</div></div>

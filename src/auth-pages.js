@@ -41,7 +41,7 @@ export function loginPage(req, { error = '', ok = '', csrf = '', turnstile = nul
     ${ok ? `<div class="alert ok">${esc(ok)}</div>` : ''}
     ${flashFromQuery(url)}
     <form method="post" action="/login" id="loginForm">
-      <input type="hidden" name="csrf" value="${csrf}">
+      <input type="hidden" name="csrf" value="${esc(csrf)}">
       ${turnstileWidget(turnstile, 'login')}
       <div class="field"><label>Email</label><input type="email" name="email" required autofocus autocomplete="email" placeholder="anda@email.com"></div>
       <div class="field"><label>Kata Sandi</label><input type="password" name="password" required autocomplete="current-password" placeholder="••••••••"></div>
@@ -60,7 +60,7 @@ export function registerPage(req, { error = '', ok = '', values = {}, csrf = '',
     ${error ? `<div class="alert error">${esc(error)}</div>` : ''}
     ${ok ? `<div class="alert ok">${esc(ok)}</div>` : ''}
     <form method="post" action="/register" id="regForm">
-      <input type="hidden" name="csrf" value="${csrf}">
+      <input type="hidden" name="csrf" value="${esc(csrf)}">
       ${turnstileWidget(turnstile, 'register')}
       <input type="hidden" name="step" value="otp">
       <div class="field"><label>Nama Lengkap</label><input name="name" required value="${v('name')}" placeholder="Nama Anda"></div>
@@ -118,7 +118,7 @@ export function forgotPage({ error = '', ok = '', csrf = '', turnstile = null } 
     ${error ? `<div class="alert error">${esc(error)}</div>` : ''}
     ${ok ? `<div class="alert ok">${esc(ok)}</div>` : ''}
     <form method="post" action="/forgot" id="fgForm">
-      <input type="hidden" name="csrf" value="${csrf}">
+      <input type="hidden" name="csrf" value="${esc(csrf)}">
       ${turnstileWidget(turnstile, 'forgot')}
       <div class="field"><label>Email terdaftar</label><input type="email" name="email" required placeholder="anda@email.com"></div>
       <div class="field" id="otpField" style="display:none"><label>Kode OTP WhatsApp</label>

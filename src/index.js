@@ -1,9 +1,10 @@
 import { handle } from './server.js';
-import { CONFIG, cleanupSessions } from './lib.js';
+import { CONFIG, cleanupSessions, assertSecureConfig } from './lib.js';
 import { seed } from './seed.js';
 import * as services from './services.js';
 import * as fyp from './fyp.js';
 
+assertSecureConfig();
 await seed();
 cleanupSessions();
 setInterval(cleanupSessions, 6 * 3600_000).unref?.();

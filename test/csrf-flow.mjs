@@ -24,6 +24,7 @@ log(r.status === 302, `Login → ${r.status}`);
 
 // Dashboard harus menerbitkan cookie CSRF baru yang bisa dibaca JS.
 r = await fetch(BASE + '/dashboard', { headers: { Cookie: hdr() } });
+absorb(r);
 const dashHtml = await r.text();
 log(dashHtml.includes('name="csrf"') && jar.get('smm_csrf')?.length >= 20, 'Dashboard menerbitkan cookie CSRF');
 log(dashHtml.includes('DOMContentLoaded'), 'Skrip auto-inject CSRF termuat');

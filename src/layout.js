@@ -164,7 +164,7 @@ export function sidebar(user, active) {
         <div style="font-size:20px;font-weight:800;margin-top:2px" class="neon-text tnum">${rupiah(user?.balance)}</div>
         <a class="btn btn-soft btn-sm btn-block" style="margin-top:10px" href="/dashboard/deposit">Top Up</a>
       </div>
-      <a class="side-link" href="/logout"><span class="ic">${ICONS.logout}</span>Keluar</a>
+      <form method="post" action="/logout"><button class="side-link" type="submit" style="width:100%;background:none;border:0;text-align:left"><span class="ic">${ICONS.logout}</span>Keluar</button></form>
     </div>
   </aside>
   <div class="sidebar-backdrop" onclick="toggleSidebar()"></div>`;

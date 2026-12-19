@@ -1,7 +1,8 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual, randomInt, randomBytes } from 'node:crypto';
 import { db, now, refCode, getSetting, setSetting } from './db.js';
 
 const env = (k, d = '') => process.env[k] ?? d;
+const isProd = env('NODE_ENV', 'development') === 'production';
 
 export const CONFIG = {
   env: env('NODE_ENV', 'development'),
@@ -12,11 +13,12 @@ export const CONFIG = {
   brandTagline: env('BRAND_TAGLINE', 'Social Media Marketing Panel'),
   supportEmail: env('SUPPORT_EMAIL', 'support@tristan.center'),
   supportWa: env('SUPPORT_WA', ''),
-  sessionSecret: env('SESSION_SECRET', 'dev-secret-change-me-0123456789'),
+  sessionSecret: env('SESSION_SECRET', isProd ? '' : randomBytes(32).toString('hex')),
+  devPayments: !isProd && env('ALLOW_DEV_PAYMENTS', '0') === '1',
   sessionTtlDays: Number(env('SESSION_TTL_DAYS', '14')),
   admin: {
     email: env('ADMIN_EMAIL', 'admin@tristan.center'),
-    password: env('ADMIN_PASSWORD', 'admin123'),
+    password: env('ADMIN_PASSWORD', isProd ? '' : 'admin123'),
     name: env('ADMIN_NAME', 'Admin Tristan SMM'),
     phone: env('ADMIN_PHONE', '628000000000'),
   },
@@ -35,6 +37,8 @@ export const CONFIG = {
     baseUrl: env('WAGATEWAY_BASE_URL', 'https://wagateway.tristan.center').replace(/\/+$/, ''),
     token: env('WAGATEWAY_DEVICE_TOKEN', ''),
     enabled: Boolean(env('WAGATEWAY_DEVICE_TOKEN', '')),
+    hmacSecret: env('WAGATEWAY_HMAC_SECRET', ''),
+    keyId: env('WAGATEWAY_HMAC_KEY_ID', 'smm'),
     notifyEnabled: env('WA_NOTIFY_ENABLED', '1') !== '0',
   },
   turnstile: {
@@ -78,23 +82,27 @@ export async function verifyPassword(plain, hash) {
   try { return await Bun.password.verify(plain, hash); } catch { return false; }
 }
 
+const tokenHash = (token) => createHash('sha256').update(String(token)).digest('hex');
 export function createSession(userId) {
   const token = crypto.randomUUID().replace(/-/g, '') + crypto.randomUUID().replace(/-/g, '');
   db.query('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)')
-    .run(token, userId, now() + CONFIG.sessionTtlDays * 86400_000);
+    .run(tokenHash(token), userId, now() + CONFIG.sessionTtlDays * 86400_000);
   return token;
 }
 export function sessionUser(token) {
   if (!token) return null;
   const row = db.query(`
     SELECT u.*, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id
-    WHERE s.token = ?`).get(token);
+    WHERE s.token = ?`).get(tokenHash(token));
   if (!row || row.expires_at < now() || row.status !== 'active') return null;
   delete row.expires_at;
   return row;
 }
 export function destroySession(token) {
-  db.query('DELETE FROM sessions WHERE token = ?').run(token);
+  if (token) db.query('DELETE FROM sessions WHERE token = ?').run(tokenHash(token));
+}
+export function revokeAllSessions(userId) {
+  db.query('DELETE FROM sessions WHERE user_id = ?').run(userId);
 }
 export function cleanupSessions() {
   db.query('DELETE FROM sessions WHERE expires_at < ?').run(now());
@@ -152,7 +160,7 @@ export function normalizePhone(input) {
   return n;
 }
 export function genOtp() {
-  return String(Math.floor(100000 + Math.random() * 900000));
+  return String(randomInt(100000, 1000000));
 }
 export function saveOtp({ phone, email = '', purpose = 'register' }) {
   const code = genOtp();
@@ -182,7 +190,12 @@ export function verifyOtp({ phone, email = '', code, purpose = 'register' }) {
 /* ---------------------------------------------------------------------------
  * CSRF (double-submit cookie)
  * ------------------------------------------------------------------------- */
+export function boundCsrfForSession(sessionToken) {
+  return createHmac('sha256', CONFIG.sessionSecret || '').update(`csrf:${tokenHash(sessionToken)}`).digest('hex').slice(0, 40);
+}
 export function csrfToken(req) {
+  const sessionToken = req.cookie?.['smm_session'];
+  if (sessionToken) return boundCsrfForSession(sessionToken);
   let c = req.cookie?.['smm_csrf'];
   if (!c || c.length < 20) c = crypto.randomUUID().replace(/-/g, '');
   return c;
@@ -190,17 +203,82 @@ export function csrfToken(req) {
 export function csrfOk(req) {
   const cookie = req.cookie?.['smm_csrf'];
   const body = req.body?.csrf ?? req.headers?.get?.('x-csrf-token');
-  return cookie && body && cookie === body && String(body).length >= 20;
+  if (!cookie || !body || cookie !== body || String(body).length < 20) return false;
+  const sessionToken = req.cookie?.['smm_session'];
+  if (sessionToken) return cookie === boundCsrfForSession(sessionToken);
+  return true;
 }
 
 /* ---------------------------------------------------------------------------
  * HMAC webhook TristanPay
  * ------------------------------------------------------------------------- */
-export function verifyTpSignature(rawBody, header) {
+// Header wajib: signature + timestamp. Tolak selisih > 5 menit (anti-replay).
+const WEBHOOK_MAX_SKEW_SEC = 300;
+export function verifyTpSignature(rawBody, header, timestamp = '') {
   if (!CONFIG.tp.webhookSecret || !header) return false;
-  const expected = createHmac('sha256', CONFIG.tp.webhookSecret).update(rawBody).digest('hex');
+  const ts = String(timestamp || '').trim();
+  const tsNum = Number(ts);
+  if (!/^\d+$/.test(ts) || !Number.isFinite(tsNum)) return false;
+  if (Math.abs(Math.floor(Date.now() / 1000) - tsNum) > WEBHOOK_MAX_SKEW_SEC) return false;
+  const expected = createHmac('sha256', CONFIG.tp.webhookSecret).update(ts).update(rawBody).digest('hex');
   const a = Buffer.from(expected), b = Buffer.from(String(header).trim());
   return a.length === b.length && timingSafeEqual(a, b);
+}
+
+// ---- Tanda tangan internal v1 (shared-contracts/webhook-signature.md) ----
+export function parseTristanSignature(header) {
+  if (!header) return null;
+  let t = '';
+  let v1 = '';
+  for (const part of String(header).split(',')) {
+    const eq = part.indexOf('=');
+    if (eq === -1) continue;
+    const key = part.slice(0, eq).trim();
+    const value = part.slice(eq + 1).trim();
+    if (key === 't') t = value;
+    else if (key === 'v1') v1 = value;
+  }
+  if (!/^\d+$/.test(t) || !/^[a-f0-9]{64}$/i.test(v1)) return null;
+  return { t: Number(t), v1: v1.toLowerCase() };
+}
+
+export function verifyTristanSignature(
+  rawBody,
+  header,
+  secret = CONFIG.tp.webhookSecret,
+  nowSec = Math.floor(Date.now() / 1000),
+) {
+  if (!secret) return false;
+  const parsed = parseTristanSignature(header);
+  if (!parsed) return false;
+  if (parsed.t > nowSec + 60 || Math.abs(nowSec - parsed.t) > 300) return false;
+  const expected = createHmac('sha256', secret).update(String(parsed.t)).update('.').update(rawBody).digest('hex');
+  const a = Buffer.from(expected, 'hex');
+  const b = Buffer.from(parsed.v1, 'hex');
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+export function verifyTpRequest(rawBody, headers) {
+  const v1 = headers.get('x-tristan-signature');
+  if (v1) return { ok: verifyTristanSignature(rawBody, v1), mode: 'v1' };
+  const ok = verifyTpSignature(
+    rawBody,
+    headers.get('x-tristanpay-signature'),
+    headers.get('x-tristanpay-timestamp'),
+  );
+  return { ok, mode: 'legacy' };
+}
+
+export function assertSecureConfig() {
+  if (!isProd) return;
+  const fatal = [];
+  if (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 32) {
+    fatal.push('SESSION_SECRET wajib diisi minimal 32 karakter acak.');
+  }
+  if (!process.env.ADMIN_PASSWORD || process.env.ADMIN_PASSWORD.length < 10 || process.env.ADMIN_PASSWORD === 'admin123') {
+    fatal.push('ADMIN_PASSWORD wajib diisi dengan sandi kuat (min 10 karakter).');
+  }
+  if (fatal.length) throw new Error(`Konfigurasi tidak aman: ${fatal.join(' ')}`);
 }
 
 export const json = (data, status = 200) => new Response(JSON.stringify(data), {
@@ -255,7 +333,7 @@ export function apiKeyHash(key) {
   return createHmac('sha256', CONFIG.sessionSecret).update(String(key)).digest('hex');
 }
 export function generateApiKey() {
-  return 'smm_' + Array.from({ length: 32 }, () => 'abcdef0123456789'[Math.floor(Math.random() * 16)]).join('');
+  return 'smm_' + randomBytes(16).toString('hex');
 }
 export function createApiKey(userId, label = '') {
   const key = generateApiKey();

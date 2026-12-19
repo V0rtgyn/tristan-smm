@@ -1,3 +1,4 @@
+import { createHmac, randomUUID } from 'node:crypto';
 import { CONFIG, rupiah, dt, normalizePhone } from './lib.js';
 
 /* ---------------------------------------------------------------------------
@@ -16,16 +17,34 @@ export function isConfigured() {
   return CONFIG.wa.enabled && Boolean(CONFIG.wa.baseUrl);
 }
 
-export async function sendMessage(target, message, { timeoutMs = 15000 } = {}) {
+const WA_IDEMPOTENCY_RE = /^[A-Za-z0-9._:-]{8,128}$/;
+
+function signedHeaders(body, idempotencyKey) {
+  const headers = { Authorization: CONFIG.wa.token, 'Content-Type': 'application/json' };
+  if (CONFIG.wa.hmacSecret) {
+    const ts = String(Math.floor(Date.now() / 1000));
+    const v1 = createHmac('sha256', CONFIG.wa.hmacSecret).update(`${ts}.${body}`).digest('hex');
+    headers['X-Tristan-Signature'] = `t=${ts},v1=${v1}`;
+    headers['X-Tristan-Key-Id'] = CONFIG.wa.keyId || 'smm';
+    headers['X-Tristan-Delivery'] = randomUUID();
+  }
+  if (idempotencyKey && WA_IDEMPOTENCY_RE.test(String(idempotencyKey))) {
+    headers['Idempotency-Key'] = String(idempotencyKey);
+  }
+  return headers;
+}
+
+export async function sendMessage(target, message, { timeoutMs = 15000, idempotencyKey } = {}) {
   const to = normalizePhone(target);
   if (!to) return { ok: false, error: 'Nomor tujuan tidak valid' };
   if (!isConfigured()) return { ok: false, error: 'Gateway WhatsApp belum dikonfigurasi' };
   if (!String(message || '').trim()) return { ok: false, error: 'Pesan kosong' };
   try {
+    const body = JSON.stringify({ target: to, message });
     const res = await fetch(`${CONFIG.wa.baseUrl}/send`, {
       method: 'POST',
-      headers: { Authorization: CONFIG.wa.token, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ target: to, message }),
+      headers: signedHeaders(body, idempotencyKey),
+      body,
       signal: AbortSignal.timeout(timeoutMs),
     });
     const raw = await res.text().catch(() => '');
@@ -136,11 +155,11 @@ export function orderFailedMessage(order) {
 /* ---------------------------------------------------------------------------
  * Pengirim best-effort
  * ------------------------------------------------------------------------- */
-export async function notify(phone, message) {
+export async function notify(phone, message, { idempotencyKey } = {}) {
   if (!CONFIG.wa.notifyEnabled) return { sent: false, skipped: 'disabled' };
   const target = normalizePhone(phone);
   if (!target || !/^62\d{8,14}$/.test(target)) return { sent: false, skipped: 'no-phone' };
-  const r = await sendMessage(target, message);
+  const r = await sendMessage(target, message, { idempotencyKey });
   if (!r.ok) console.error('WA gagal:', target, r.error);
   return { sent: r.ok, error: r.ok ? undefined : r.error };
 }

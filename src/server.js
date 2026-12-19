@@ -1,10 +1,11 @@
+import { createHash } from 'node:crypto';
 import {
-  CONFIG, sessionUser, createSession, destroySession, verifyPassword, hashPassword,
+  CONFIG, sessionUser, createSession, destroySession, revokeAllSessions, verifyPassword, hashPassword,
   json, esc, rupiah, createUser, qrDataUrl, verifyTurnstile, csrfToken, csrfOk,
-  userByEmail, userById, adjustBalance, normalizePhone, saveOtp, verifyOtp, verifyTpSignature,
+  userByEmail, userById, adjustBalance, normalizePhone, saveOtp, verifyOtp, verifyTpRequest,
   turnstileConfig, createApiKey, apiKeysFor, revokeApiKey,
 } from './lib.js';
-import { db, now, getSetting, setSetting } from './db.js';
+import { db, now, getSetting, setSetting, rateLimit, claimWebhookEvent, releaseWebhookEvent } from './db.js';
 import * as services from './services.js';
 import * as fyp from './fyp.js';
 import * as tp from './tristanpay.js';
@@ -32,12 +33,12 @@ const parseCookies = (req) => {
 };
 
 const setCookie = (name, value, opts = {}) => {
-  let c = `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Lax`;
+  let c = `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Strict`;
   if (opts.maxAge) c += `; Max-Age=${opts.maxAge}`;
   if (CONFIG.env === 'production') c += '; Secure';
   return c;
 };
-const clearCookie = (name) => `${name}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
+const clearCookie = (name) => `${name}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`;
 // Cookie CSRF harus bisa dibaca JS (bukan HttpOnly) untuk pola double-submit.
 const setCsrfCookie = (value) =>
   `smm_csrf=${encodeURIComponent(value)}; Path=/; SameSite=Lax${CONFIG.env === 'production' ? '; Secure' : ''}`;
@@ -57,6 +58,20 @@ const clientIp = (req) => req.headers.get('cf-connecting-ip')
   || (req.headers.get('x-forwarded-for') || '').split(',')[0].trim()
   || req.headers.get('x-real-ip') || '';
 
+// Batas ukuran body eksplisit: form/JSON 2 MB, webhook 1 MB.
+const MAX_BODY_BYTES = 2 * 1024 * 1024;
+const MAX_WEBHOOK_BODY_BYTES = 1 * 1024 * 1024;
+const tooLarge = (req, max = MAX_BODY_BYTES) => {
+  const n = Number(req.headers.get('content-length') || 0);
+  return Number.isFinite(n) && n > max;
+};
+async function readRawLimited(req, max = MAX_WEBHOOK_BODY_BYTES) {
+  if (tooLarge(req, max)) return null;
+  const raw = await req.text();
+  if (Buffer.byteLength(raw, 'utf8') > max) return null;
+  return raw;
+}
+
 async function readBody(req) {
   const ct = req.headers.get('content-type') || '';
   if (ct.includes('application/json')) return await req.json().catch(() => ({}));
@@ -65,10 +80,8 @@ async function readBody(req) {
 }
 
 function csrfGuard(req) {
-  // Pastikan cookie CSRF ada; kembalikan token yang dipakai halaman.
-  let token = parseCookies(req)['smm_csrf'];
-  if (!token || token.length < 20) token = crypto.randomUUID().replace(/-/g, '');
-  return token;
+  // Token terikat sesi (HMAC token sesi) bila sudah login; anonim memakai double-submit acak.
+  return csrfToken({ cookie: parseCookies(req) });
 }
 
 async function auth(req) {
@@ -88,6 +101,11 @@ export async function handle(req) {
   const path = url.pathname.replace(/\/+$/, '') || '/';
   const method = req.method;
   const ck = parseCookies(req);
+
+  // Tolak body yang melebihi batas sebelum diproses (anti-DoS).
+  if (method !== 'GET' && method !== 'HEAD' && tooLarge(req)) {
+    return json({ ok: false, error: 'Payload terlalu besar.' }, 413);
+  }
   req.cookie = ck;
 
   // ---------- Health ----------
@@ -95,26 +113,36 @@ export async function handle(req) {
 
   // ---------- Webhook TristanPay (raw body) ----------
   if (path === '/webhook/tristanpay' && method === 'POST') {
-    const raw = await req.text();
-    const sig = req.headers.get('x-tristanpay-signature');
-    const ok = verifyTpSignature(raw, sig);
+    if (!rateLimit(`webhook:tp:${clientIp(req) || 'local'}`, 300, 60_000).allowed) return json({ ok: false, error: 'rate limited' }, 429);
+    const raw = await readRawLimited(req);
+    if (raw === null) return json({ ok: false, error: 'Payload terlalu besar.' }, 413);
+    // Terima format baru (X-Tristan-Signature v1) dan legacy selama transisi.
+    const { ok } = verifyTpRequest(raw, req.headers);
     let payload = {};
     try { payload = JSON.parse(raw); } catch {}
     const orderId = payload?.data?.order_id || '';
     db.query('INSERT INTO webhook_logs (event, ref, ok, detail, created_at) VALUES (?, ?, ?, ?, ?)')
       .run(payload?.event || '', orderId, ok ? 1 : 0, ok ? '' : 'invalid signature', now());
     if (!ok) return json({ ok: false, error: 'invalid signature' }, 401);
+    const rawHash = createHash('sha256').update(raw).digest('hex');
+    const eventId = req.headers.get('x-tristan-delivery') || `tristanpay:${rawHash}`;
+    if (!claimWebhookEvent(eventId, 'tristanpay', rawHash)) return json({ ok: true, duplicate: true });
     const ev = payload.event || '';
-    if (orderId) {
-      const isPaid = ['payment.paid', 'payment.settled', 'payment.success'].includes(ev) || payload.data?.status === 'paid';
-      if (isPaid) {
-        const r = await services.settleDeposit(orderId);
-        return json({ ok: true, settled: r.ok });
+    try {
+      if (orderId) {
+        const isPaid = ['payment.paid', 'payment.settled', 'payment.success'].includes(ev) || payload.data?.status === 'paid';
+        if (isPaid) {
+          const r = await services.settleDeposit(orderId);
+          return json({ ok: true, settled: r.ok });
+        }
+        if (['payment.expired', 'payment.failed', 'payment.refunded'].includes(ev)) {
+          db.query(`UPDATE deposits SET status = ? WHERE code = ? AND status = 'pending'`)
+            .run(payload.data?.status || ev.replace('payment.', ''), orderId);
+        }
       }
-      if (['payment.expired', 'payment.failed', 'payment.refunded'].includes(ev)) {
-        db.query(`UPDATE deposits SET status = ? WHERE code = ? AND status = 'pending'`)
-          .run(payload.data?.status || ev.replace('payment.', ''), orderId);
-      }
+    } catch (err) {
+      releaseWebhookEvent(eventId);
+      throw err;
     }
     return json({ ok: true });
   }
@@ -152,9 +180,9 @@ export async function handle(req) {
     return html(page, 200, [setCsrfCookie(csrf)]);
   }
 
-  if (path === '/logout') {
+  if (path === '/logout' && method === 'POST') {
     const { token } = await auth(req);
-    if (token) destroySession(token);
+    if (token && csrfOk({ cookie: ck, body: await readBody(req) })) destroySession(token);
     return redirect('/', { 'Set-Cookie': clearCookie('smm_session') });
   }
 
@@ -198,6 +226,12 @@ export async function handle(req) {
   // ---------- Login POST ----------
   if (path === '/login' && method === 'POST') {
     const body = await readBody(req);
+    const ip = clientIp(req) || 'local';
+    const acct = String(body.email || '').trim().toLowerCase();
+    if (!rateLimit(`login:ip:${ip}`, 20, 15 * 60_000).allowed
+      || !rateLimit(`login:acct:${acct}`, 10, 15 * 60_000).allowed) {
+      return html(loginPage(req, { error: 'Terlalu banyak percobaan. Coba lagi beberapa menit lagi.', csrf: body.csrf }), 429);
+    }
     const tsc = turnstileConfig();
     const tsPage = tsc.required && tsc.pages.includes('login') ? tsc : null;
     const tsErr = (msg) => html(loginPage(req, { error: msg, csrf: body.csrf, turnstile: tsPage }), 400);
@@ -216,6 +250,9 @@ export async function handle(req) {
   // ---------- Register POST ----------
   if (path === '/register' && method === 'POST') {
     const body = await readBody(req);
+    if (!rateLimit(`register:ip:${clientIp(req) || 'local'}`, 10, 60 * 60_000).allowed) {
+      return html(registerPage(req, { error: 'Terlalu banyak pendaftaran. Coba lagi nanti.', csrf: body.csrf }), 429);
+    }
     const values = { name: body.name, email: body.email, phone: body.phone };
     const tsc = turnstileConfig();
     const tsPage = tsc.required && tsc.pages.includes('register') ? tsc : null;
@@ -412,8 +449,11 @@ export async function handle(req) {
       if (String(body.password || '').length < 6) return redirectWith('/dashboard/profile', { err: 'Kata sandi baru minimal 6 karakter.' });
       const hash = await hashPassword(body.password);
       db.query('UPDATE users SET password_hash = ? WHERE id = ?').run(hash, user.id);
-      db.query('DELETE FROM sessions WHERE user_id = ? AND token != ?').run(user.id, token);
-      return redirectWith('/dashboard/profile', { ok: 'Kata sandi diubah.' });
+      revokeAllSessions(user.id);
+      const newToken = createSession(user.id);
+      return redirectWith('/dashboard/profile', { ok: 'Kata sandi diubah.' }, [
+        setCookie('smm_session', newToken, { maxAge: CONFIG.sessionTtlDays * 86400 }),
+      ]);
     }
 
     // ---------- Admin ----------
@@ -429,8 +469,8 @@ export async function handle(req) {
         const orders = db.query('SELECT * FROM orders ORDER BY id DESC LIMIT 12').all();
         const deposits = db.query('SELECT * FROM deposits ORDER BY id DESC LIMIT 12').all();
         const svcCount = db.query('SELECT COUNT(*) n FROM services WHERE active = 1').get().n;
-        let fypBalance = null;
-        if (fyp.isEnabled()) { try { const b = await fyp.balance(); fypBalance = b?.balance ? `${Number(b.balance).toLocaleString('id-ID')} ${b.currency || ''}`.trim() : null; } catch {} }
+        let fypBalance = null, fypRaw = null;
+        if (fyp.isEnabled()) { try { const b = await fyp.balance(); fypRaw = b?.balance != null ? Number(b.balance) : null; fypBalance = fypRaw != null ? `${fypRaw.toLocaleString('id-ID')} ${b.currency || ''}`.trim() : null; } catch {} }
         const tsc = turnstileConfig();
         const apiStats = {
           keys: db.query('SELECT COUNT(*) n FROM api_keys').get().n,
@@ -439,7 +479,7 @@ export async function handle(req) {
         };
         const apiKeys = db.query(`SELECT k.*, u.email FROM api_keys k JOIN users u ON u.id = k.user_id ORDER BY k.id DESC LIMIT 12`).all();
         const turnstile = { enabled: tsc.required, siteKey: tsc.siteKey ? tsc.siteKey.slice(0, 8) + '…' : '', hasSecret: Boolean(tsc.secretKey) };
-        return html(adminPage({ user, stats, users, orders, deposits, services: svcCount, lastSync: services.lastSyncAt(), fypBalance, apiStats, apiKeys, turnstile }), 200, [cookieHeader]);
+        return html(adminPage({ user, stats, users, orders, deposits, services: svcCount, lastSync: services.lastSyncAt(), fypBalance, fypRaw, apiStats, apiKeys, turnstile }), 200, [cookieHeader]);
       }
       if (path === '/admin/sync' && method === 'POST') {
         const body = await readBody(req);
@@ -477,9 +517,9 @@ export async function handle(req) {
     return redirect('/dashboard');
   }
 
-  // ---------- Dev checkout simulator (tanpa kredensial TP) ----------
+  // ---------- Dev checkout simulator: hanya dengan flag eksplisit ----------
   if (path.startsWith('/dev/checkout/') && method === 'GET') {
-    if (CONFIG.tp.apiKey) return new Response('Not found', { status: 404 });
+    if (CONFIG.tp.apiKey || !CONFIG.devPayments) return new Response('Not found', { status: 404 });
     const code = decodeURIComponent(path.split('/').pop());
     const dep = services.depositByCode(code);
     if (!dep) return new Response('Deposit tidak ditemukan', { status: 404 });
@@ -491,7 +531,7 @@ export async function handle(req) {
       <a class="btn" href="/dev/pay/${esc(code)}">Simulasikan Lunas</a></body></html>`);
   }
   if (path.startsWith('/dev/pay/') && method === 'GET') {
-    if (CONFIG.tp.apiKey) return new Response('Not found', { status: 404 });
+    if (CONFIG.tp.apiKey || !CONFIG.devPayments) return new Response('Not found', { status: 404 });
     const code = decodeURIComponent(path.split('/').pop());
     const dep = services.depositByCode(code);
     if (dep) await services.settleDeposit(code);

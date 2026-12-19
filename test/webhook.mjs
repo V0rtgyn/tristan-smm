@@ -18,10 +18,11 @@ const payload = JSON.stringify({
   created_at: new Date().toISOString(),
   data: { id: dep.tp_id, order_id: CODE, status: 'paid', amount: dep.total, currency: 'IDR' },
 });
-const sig = createHmac('sha256', SECRET).update(payload).digest('hex');
+const ts = String(Math.floor(Date.now() / 1000));
+const sig = createHmac('sha256', SECRET).update(ts).update(payload).digest('hex');
 const res = await fetch(BASE + '/webhook/tristanpay', {
   method: 'POST',
-  headers: { 'Content-Type': 'application/json', 'X-TristanPay-Signature': sig },
+  headers: { 'Content-Type': 'application/json', 'X-TristanPay-Signature': sig, 'X-TristanPay-Timestamp': ts },
   body: payload,
 });
 console.log('webhook →', res.status, await res.text());
@@ -35,9 +36,12 @@ const bad = await fetch(BASE + '/webhook/tristanpay', {
 console.log('webhook salah signature →', bad.status);
 
 // Idempotensi: kirim ulang webhook yang sama.
+// Timestamp dihitung ulang (retry pengirim) — dedupe berdasarkan isi event.
+const ts2 = String(Math.floor(Date.now() / 1000));
+const sig2 = createHmac('sha256', SECRET).update(ts2).update(payload).digest('hex');
 const again = await fetch(BASE + '/webhook/tristanpay', {
   method: 'POST',
-  headers: { 'Content-Type': 'application/json', 'X-TristanPay-Signature': sig },
+  headers: { 'Content-Type': 'application/json', 'X-TristanPay-Signature': sig2, 'X-TristanPay-Timestamp': ts2 },
   body: payload,
 });
 console.log('webhook ulang →', again.status, await again.text());

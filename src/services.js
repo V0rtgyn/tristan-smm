@@ -3,6 +3,7 @@ import { CONFIG, rupiah, adjustBalance, userById } from './lib.js';
 import * as fyp from './fyp.js';
 import * as tp from './tristanpay.js';
 import * as wa from './wa.js';
+import { randomBytes } from 'node:crypto';
 
 /* ---------------------------------------------------------------------------
  * Katalog layanan
@@ -126,15 +127,36 @@ export async function createOrder({ user, serviceId, link, quantity }) {
     order.fyp_order_id = fypOrderId;
     order.status = 'processing';
     if (CONFIG.wa.notifyEnabled) {
-      wa.notify(user.phone, wa.orderCreatedMessage(order)).catch(() => {});
+      wa.notify(user.phone, wa.orderCreatedMessage(order), {
+        idempotencyKey: `smm:order:${order.code}:${user.phone}`,
+      }).catch(() => {});
     }
     return db.query('SELECT * FROM orders WHERE id = ?').get(orderId);
   } catch (e) {
-    adjustBalance(user.id, price, { kind: 'refund', ref: code, note: 'Gagal kirim ke FYP' });
-    db.query(`UPDATE orders SET status = 'failed', error_message = ?, refunded = 1, updated_at = ? WHERE id = ?`)
-      .run(String(e.message || e).slice(0, 200), now(), orderId);
-    throw new Error(`Pesanan gagal dikirim: ${e.message}`);
+    const msg = friendlyFypError(e);
+    // Tandai refunded + kembalikan saldo dalam satu transaksi (idempoten).
+    db.transaction(() => {
+      const marked = db.query(`UPDATE orders SET status = 'failed', error_message = ?, refunded = 1, updated_at = ? WHERE id = ? AND refunded = 0`)
+        .run(msg, now(), orderId);
+      if (marked.changes) {
+        adjustBalance(user.id, price, { kind: 'refund', ref: code, note: 'Gagal kirim ke FYP' });
+      }
+    })();
+    throw new Error(msg);
   }
+}
+
+/** Terjemahkan error FYP yang umum ke pesan yang ramah untuk pengguna. */
+export function friendlyFypError(e) {
+  const m = String(e?.message || e || '');
+  if (/not enough funds|insufficient|saldo.*(kurang|tidak cukup)/i.test(m)) {
+    return 'Pesanan gagal: stok/saldo penyedia layanan sedang habis. Saldo Anda sudah dikembalikan penuh, coba lagi nanti.';
+  }
+  if (/incorrect service|service.*(invalid|tidak)/i.test(m)) {
+    return 'Pesanan gagal: layanan tidak tersedia di penyedia. Saldo Anda sudah dikembalikan penuh.';
+  }
+  if (/link|url/i.test(m)) return 'Pesanan gagal: link tidak valid. Saldo Anda sudah dikembalikan penuh.';
+  return `Pesanan gagal dikirim: ${m.slice(0, 200)}. Saldo Anda sudah dikembalikan penuh.`;
 }
 
 export function userOrders(userId, limit = 60) {
@@ -184,8 +206,15 @@ export async function pollOrders() {
         const fresh = db.query('SELECT * FROM orders WHERE id = ?').get(order.id);
         // Refund otomatis bila dibatalkan / gagal.
         if ((norm.status === 'canceled' || norm.status === 'failed') && !fresh.refunded) {
-          adjustBalance(order.user_id, order.price, { kind: 'refund', ref: order.code, note: `Refund ${norm.status}` });
-          db.query('UPDATE orders SET refunded = 1 WHERE id = ?').run(order.id);
+          // Kunci idempotensi + saldo dalam satu transaksi: hanya satu proses
+          // yang boleh menandai & merefund.
+          db.transaction(() => {
+            const marked = db.query('UPDATE orders SET refunded = 1, updated_at = ? WHERE id = ? AND refunded = 0')
+              .run(now(), order.id);
+            if (marked.changes) {
+              adjustBalance(order.user_id, order.price, { kind: 'refund', ref: order.code, note: `Refund ${norm.status}` });
+            }
+          })();
           fresh.refunded = 1;
         }
         if (CONFIG.wa.notifyEnabled && user?.phone) {
@@ -223,7 +252,7 @@ export async function createDeposit({ user, amount }) {
   const amt = Math.round(Number(amount));
   if (!Number.isFinite(amt) || amt < CONFIG.economy.minDeposit) throw new Error(`Minimal deposit ${rupiah(CONFIG.economy.minDeposit)}`);
   if (amt > CONFIG.economy.maxDeposit) throw new Error(`Maksimal deposit ${rupiah(CONFIG.economy.maxDeposit)}`);
-  const code = `DEP-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+  const code = `DEP-${Date.now().toString(36).toUpperCase()}-${randomBytes(2).toString('hex').toUpperCase()}`;
   const total = amt; // tanpa biaya
   db.query(`INSERT INTO deposits (code, user_id, amount, fee, total, status, created_at)
     VALUES (?, ?, ?, 0, ?, 'pending', ?)`).run(code, user.id, amt, total, now());
@@ -263,7 +292,9 @@ export async function settleDeposit(code, { paidAt = now() } = {}) {
   const fresh = depositByCode(code);
   const user = userById(fresh.user_id);
   if (CONFIG.wa.notifyEnabled && user?.phone) {
-    wa.notify(user.phone, wa.depositPaidMessage(fresh, newBalance)).catch(() => {});
+    wa.notify(user.phone, wa.depositPaidMessage(fresh, newBalance), {
+      idempotencyKey: `smm:deposit:${fresh.code}:${user.phone}`,
+    }).catch(() => {});
   }
   return { ok: true, deposit: fresh, balance: newBalance };
 }

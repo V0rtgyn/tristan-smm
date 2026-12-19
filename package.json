@@ -9,7 +9,8 @@
     "dev": "bun --watch src/index.js",
     "sync": "bun scripts/sync-services.mjs",
     "test": "bun test/smoke.mjs",
-    "tunnel": "node scripts/provision-tunnel.mjs"
+    "tunnel": "node scripts/provision-tunnel.mjs",
+    "test:signature": "bun test/webhook-signature.mjs && bun test/wa-signature.mjs"
   },
   "engines": {
     "bun": ">=1.1"

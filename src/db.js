@@ -1,6 +1,7 @@
 import { Database } from 'bun:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash, randomInt, randomBytes } from 'node:crypto';
 
 const DATA_DIR = process.env.DATA_DIR || './data';
 fs.mkdirSync(path.join(DATA_DIR), { recursive: true });
@@ -117,6 +118,11 @@ CREATE TABLE IF NOT EXISTS ledger (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_ledger_user ON ledger(user_id, created_at);
+-- Ledger append-only: koreksi harus lewat entri baru, bukan mengubah/menghapus.
+CREATE TRIGGER IF NOT EXISTS ledger_append_only_update BEFORE UPDATE ON ledger
+BEGIN SELECT RAISE(ABORT, 'ledger append-only: UPDATE ditolak'); END;
+CREATE TRIGGER IF NOT EXISTS ledger_append_only_delete BEFORE DELETE ON ledger
+BEGIN SELECT RAISE(ABORT, 'ledger append-only: DELETE ditolak'); END;
 
 CREATE TABLE IF NOT EXISTS webhook_logs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -130,6 +136,19 @@ CREATE TABLE IF NOT EXISTS webhook_logs (
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS rate_limits (
+  key TEXT PRIMARY KEY,
+  window_start INTEGER NOT NULL,
+  count INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS webhook_events (
+  event_id TEXT PRIMARY KEY,
+  provider TEXT NOT NULL,
+  received_at INTEGER NOT NULL,
+  payload_hash TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS api_keys (
@@ -178,13 +197,13 @@ export function refCode(seed = '') {
   let out = '';
   const base = String(seed).replace(/[^a-z0-9]/gi, '').toUpperCase();
   for (let i = 0; i < 3 && base.length; i++) out += base[i] || '';
-  while (out.length < 6) out += alphabet[Math.floor(Math.random() * alphabet.length)];
+  while (out.length < 6) out += alphabet[randomInt(alphabet.length)];
   // Pastikan unik
   let candidate = out;
   let tries = 0;
   while (db.query('SELECT 1 FROM users WHERE ref_code = ?').get(candidate) && tries++ < 20) {
-    candidate = out.slice(0, 4) + alphabet[Math.floor(Math.random() * alphabet.length)]
-      + alphabet[Math.floor(Math.random() * alphabet.length)];
+    candidate = out.slice(0, 4) + alphabet[randomInt(alphabet.length)]
+      + alphabet[randomInt(alphabet.length)];
   }
   return candidate;
 }
@@ -192,6 +211,47 @@ export function refCode(seed = '') {
 export function orderCode() {
   const d = new Date();
   const ymd = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
-  const rand = Math.random().toString(36).slice(2, 7).toUpperCase();
+  const rand = randomBytes(4).toString('hex').slice(0, 5).toUpperCase();
   return `SMM-${ymd}-${rand}`;
+}
+
+// Migrasi sekali: token sesi lama (plaintext) diganti hash SHA-256.
+if (!db.query("SELECT value FROM settings WHERE key = 'sessions_hashed_v1'").get()) {
+  const rows = db.query('SELECT token FROM sessions').all();
+  for (const r of rows) {
+    const h = createHash('sha256').update(String(r.token)).digest('hex');
+    db.query('UPDATE sessions SET token = ? WHERE token = ?').run(h, r.token);
+  }
+  db.query("INSERT INTO settings (key, value) VALUES ('sessions_hashed_v1', '1')").run();
+}
+
+export function rateLimit(key, max, windowMs) {
+  const t = Date.now();
+  const row = db.query(`
+    INSERT INTO rate_limits (key, window_start, count) VALUES (?, ?, 1)
+    ON CONFLICT(key) DO UPDATE SET
+      count = CASE WHEN window_start <= ? THEN 1 ELSE count + 1 END,
+      window_start = CASE WHEN window_start <= ? THEN ? ELSE window_start END
+    RETURNING window_start, count`).get(key, t, t - windowMs, t - windowMs, t);
+  if (row.count === 1 && Math.random() < 0.01) {
+    db.query('DELETE FROM rate_limits WHERE window_start < ?').run(t - 24 * 3600_000);
+  }
+  const reset = row.window_start + windowMs;
+  return { allowed: row.count <= max, remaining: Math.max(0, max - row.count), retryAfter: Math.max(0, Math.ceil((reset - t) / 1000)), reset };
+}
+
+/** Klaim event webhook; false bila sudah pernah diproses (replay). */
+export function claimWebhookEvent(eventId, provider, payloadHash) {
+  const res = db.query(
+    `INSERT INTO webhook_events (event_id, provider, received_at, payload_hash)
+     VALUES (?, ?, ?, ?) ON CONFLICT(event_id) DO NOTHING`,
+  ).run(String(eventId), String(provider), Date.now(), String(payloadHash));
+  if (Math.random() < 0.01) {
+    db.query('DELETE FROM webhook_events WHERE received_at < ?').run(Date.now() - 7 * 86400_000);
+  }
+  return res.changes === 1;
+}
+
+export function releaseWebhookEvent(eventId) {
+  db.query('DELETE FROM webhook_events WHERE event_id = ?').run(String(eventId));
 }
