@@ -260,7 +260,7 @@ export async function createDeposit({ user, amount }) {
     orderId: code, amount: total,
     description: `Deposit saldo ${CONFIG.brand} — ${code}`,
     customerName: user.name, customerPhone: user.phone,
-    callbackUrl: `${CONFIG.baseUrl}/webhook/tristanpay`,
+    callbackUrl: CONFIG.tp.callbackUrl || `${CONFIG.baseUrl}/webhook/tristanpay`,
     returnUrl: `${CONFIG.baseUrl}/dashboard/deposit/${code}`,
   });
   if (!payment.ok) {

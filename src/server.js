@@ -112,7 +112,7 @@ export async function handle(req) {
   if (path === '/health') return json({ ok: true, ts: now(), brand: CONFIG.brand });
 
   // ---------- Webhook TristanPay (raw body) ----------
-  if (path === '/webhook/tristanpay' && method === 'POST') {
+  if ((path === '/webhook/tristanpay' || path === '/api/webhooks/tristan-pay') && method === 'POST') {
     if (!rateLimit(`webhook:tp:${clientIp(req) || 'local'}`, 300, 60_000).allowed) return json({ ok: false, error: 'rate limited' }, 429);
     const raw = await readRawLimited(req);
     if (raw === null) return json({ ok: false, error: 'Payload terlalu besar.' }, 413);
@@ -146,7 +146,7 @@ export async function handle(req) {
     }
     return json({ ok: true });
   }
-  if (path === '/webhook/tristanpay' && method === 'GET') return json({ ok: true });
+  if ((path === '/webhook/tristanpay' || path === '/api/webhooks/tristan-pay') && method === 'GET') return json({ ok: true });
 
   // ---------- Dokumentasi API ----------
   if (path === '/docs/api' && method === 'GET') {

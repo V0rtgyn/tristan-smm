@@ -29,12 +29,19 @@ export const CONFIG = {
   },
   tp: {
     baseUrl: env('TRISTANPAY_BASE_URL', 'https://pay.tristan.center').replace(/\/$/, ''),
+    internalUrl: env('TRISTANPAY_INTERNAL_URL', '').replace(/\/+$/, ''),
+    businessCode: env('TRISTANPAY_BUSINESS_CODE', 'SMM'),
     apiKey: env('TRISTANPAY_API_KEY', ''),
     webhookSecret: env('TRISTANPAY_WEBHOOK_SECRET', ''),
     method: env('TRISTANPAY_METHOD', 'ID_QRIS'),
+    // Callback internal (loopback) agar webhook tidak melewati edge publik.
+    callbackUrl: env('TRISTANPAY_CALLBACK_URL', `http://127.0.0.1:${Number(env('PORT', '3000'))}/webhook/tristanpay`),
   },
   wa: {
     baseUrl: env('WAGATEWAY_BASE_URL', 'https://wagateway.tristan.center').replace(/\/+$/, ''),
+    internalUrl: env('WAGATEWAY_INTERNAL_URL', '').replace(/\/+$/, ''),
+    internalKey: env('TRISTAN_INTERNAL_SEND_KEY', ''),
+    businessCode: env('WAGATEWAY_BUSINESS_CODE', 'SMM'),
     token: env('WAGATEWAY_DEVICE_TOKEN', ''),
     enabled: Boolean(env('WAGATEWAY_DEVICE_TOKEN', '')),
     hmacSecret: env('WAGATEWAY_HMAC_SECRET', ''),

@@ -1,64 +1,47 @@
-import { createHmac, randomUUID } from 'node:crypto';
 import { CONFIG, rupiah, dt, normalizePhone } from './lib.js';
+import { TristanWaClient } from './clients/tristan-wa-client.js';
 
 /* ---------------------------------------------------------------------------
  * Klien Tristan WhatsApp Gateway.
  *
- *   POST {WAGATEWAY_BASE_URL}/send
- *   Header: Authorization: <token-perangkat>
- *   Body JSON: { target, message }
- *   Balasan: { status: true, data: [...] } atau { status: false, reason }
+ *   Internal : POST {WAGATEWAY_INTERNAL_URL}/api/internal/send-message
+ *              Header X-Tristan-Internal-Key (+ X-Tristan-Signature v1)
+ *   Legacy   : POST {WAGATEWAY_BASE_URL}/send, Authorization: <token-perangkat>
+ *   Body     : { target, message, business_code }
+ *   Balasan  : { status: true, data: [...] } atau { status: false, reason }
  *
  * Semua pengiriman bersifat best-effort: kegagalan WhatsApp tidak boleh
  * menggagalkan alur bisnis (order/deposit/registrasi).
  * ------------------------------------------------------------------------- */
 
 export function isConfigured() {
-  return CONFIG.wa.enabled && Boolean(CONFIG.wa.baseUrl);
+  return Boolean((CONFIG.wa.internalKey || CONFIG.wa.token)
+    && (CONFIG.wa.internalUrl || CONFIG.wa.baseUrl));
 }
 
-const WA_IDEMPOTENCY_RE = /^[A-Za-z0-9._:-]{8,128}$/;
-
-function signedHeaders(body, idempotencyKey) {
-  const headers = { Authorization: CONFIG.wa.token, 'Content-Type': 'application/json' };
-  if (CONFIG.wa.hmacSecret) {
-    const ts = String(Math.floor(Date.now() / 1000));
-    const v1 = createHmac('sha256', CONFIG.wa.hmacSecret).update(`${ts}.${body}`).digest('hex');
-    headers['X-Tristan-Signature'] = `t=${ts},v1=${v1}`;
-    headers['X-Tristan-Key-Id'] = CONFIG.wa.keyId || 'smm';
-    headers['X-Tristan-Delivery'] = randomUUID();
-  }
-  if (idempotencyKey && WA_IDEMPOTENCY_RE.test(String(idempotencyKey))) {
-    headers['Idempotency-Key'] = String(idempotencyKey);
-  }
-  return headers;
+function makeClient() {
+  // Mode uji memaksa jalur legacy agar fixture lama tetap berlaku.
+  const internal = CONFIG.env === 'test' ? '' : CONFIG.wa.internalKey;
+  const baseUrl = internal
+    ? (CONFIG.wa.internalUrl || CONFIG.wa.baseUrl)
+    : CONFIG.wa.baseUrl;
+  return new TristanWaClient({
+    baseUrl,
+    deviceToken: CONFIG.wa.token,
+    internalKey: internal,
+    hmacSecret: CONFIG.wa.hmacSecret,
+    keyId: CONFIG.wa.keyId || 'smm',
+    businessCode: 'SMM',
+    legacyFormat: 'json',
+  });
 }
 
-export async function sendMessage(target, message, { timeoutMs = 15000, idempotencyKey } = {}) {
+export async function sendMessage(target, message, { timeoutMs, idempotencyKey } = {}) {
   const to = normalizePhone(target);
   if (!to) return { ok: false, error: 'Nomor tujuan tidak valid' };
   if (!isConfigured()) return { ok: false, error: 'Gateway WhatsApp belum dikonfigurasi' };
   if (!String(message || '').trim()) return { ok: false, error: 'Pesan kosong' };
-  try {
-    const body = JSON.stringify({ target: to, message });
-    const res = await fetch(`${CONFIG.wa.baseUrl}/send`, {
-      method: 'POST',
-      headers: signedHeaders(body, idempotencyKey),
-      body,
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    const raw = await res.text().catch(() => '');
-    let data = null;
-    try { data = JSON.parse(raw); } catch { data = null; }
-    if (data?.status === true) {
-      const id = data.data?.[0]?.id || data.id || '';
-      return { ok: true, id, target: to };
-    }
-    const reason = data?.reason || data?.error || raw.slice(0, 200) || `HTTP ${res.status}`;
-    return { ok: false, error: String(reason), status: res.status };
-  } catch (e) {
-    return { ok: false, error: e.message };
-  }
+  return makeClient().send({ target: to, message, businessCode: 'SMM', idempotencyKey, timeoutMs });
 }
 
 /* ---------------------------------------------------------------------------
