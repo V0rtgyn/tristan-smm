@@ -16,18 +16,19 @@ tar -czf "$TGZ" \
   -C "$SRC" .
 
 echo "==> kirim ke Proxmox & ekstrak di CT $CT"
-scp -q -i "$SSH_KEY" -o StrictHostKeyChecking=no "$TGZ" "$PVE:/tmp/smm-deploy.tgz"
-ssh -i "$SSH_KEY" -o StrictHostKeyChecking=no "$PVE" \
+scp -q -i "$SSH_KEY" -o StrictHostKeyChecking=yes -o BatchMode=yes "$TGZ" "$PVE:/tmp/smm-deploy.tgz"
+ssh -i "$SSH_KEY" -o StrictHostKeyChecking=yes -o BatchMode=yes "$PVE" \
   "pct push $CT /tmp/smm-deploy.tgz /tmp/smm-deploy.tgz && \
-   pct exec $CT -- bash -c 'mkdir -p /opt/smm && cd /opt/smm && tar -xzf /tmp/smm-deploy.tgz'"
+   pct exec $CT -- bash -c 'mkdir -p /opt/smm && cd /opt/smm && tar -xzf /tmp/smm-deploy.tgz && rm -f /tmp/smm-deploy.tgz && chown -R smm:smm /opt/smm && chmod 600 /opt/smm/.env && chmod 700 /opt/smm/data'"
 
-echo "==> sinkron .env produksi + install dependensi"
-scp -q -i "$SSH_KEY" -o StrictHostKeyChecking=no "$SRC/.env" "$PVE:/tmp/smm.env"
-ssh -i "$SSH_KEY" -o StrictHostKeyChecking=no "$PVE" \
-  "pct push $CT /tmp/smm.env /opt/smm/.env.prod && \
-   pct exec $CT -- bash -c '[ -f /opt/smm/.env ] || cp /opt/smm/.env.prod /opt/smm/.env; rm -f /opt/smm/.env.prod; cd /opt/smm && /root/.bun/bin/bun install --silent'"
+echo "==> sinkron .env produksi (stdin, tanpa file /tmp) + install dependensi"
+# .env dikirim lewat stdin SSH -> pct exec, tidak pernah ditulis ke /tmp host/CT.
+ssh -i "$SSH_KEY" -o StrictHostKeyChecking=yes -o BatchMode=yes "$PVE" \
+  "pct exec $CT -- bash -c 'umask 077; cat > /opt/smm/.env.prod && chmod 600 /opt/smm/.env.prod'" < "$SRC/.env"
+ssh -i "$SSH_KEY" -o StrictHostKeyChecking=yes -o BatchMode=yes "$PVE" \
+  "pct exec $CT -- bash -c '[ -f /opt/smm/.env ] || mv /opt/smm/.env.prod /opt/smm/.env; rm -f /opt/smm/.env.prod; cd /opt/smm && /usr/local/bin/bun install --silent'"
 
 echo "==> restart service & health check"
-ssh -i "$SSH_KEY" -o StrictHostKeyChecking=no "$PVE" \
+ssh -i "$SSH_KEY" -o StrictHostKeyChecking=yes -o BatchMode=yes "$PVE" \
   "pct exec $CT -- bash -c 'systemctl restart smm && sleep 4 && systemctl is-active smm && curl -s localhost:3000/health'"
 echo "==> selesai"
