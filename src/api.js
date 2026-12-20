@@ -30,13 +30,28 @@ function apiError(status, error, extra = {}) {
   return json({ ok: false, error, ...extra }, status);
 }
 
-function cors(res) {
+// Allowlist CORS eksplisit untuk API key (bukan cookie): origin asing tidak
+// menerima header ACAO. Dapat diperluas lewat env API_CORS_ORIGINS (dipisah koma).
+const CORS_ORIGINS = new Set(
+  String(process.env.API_CORS_ORIGINS || 'https://smm.tristan.center,https://www.smm.tristan.center')
+    .split(',').map((s) => s.trim()).filter(Boolean),
+);
+
+function applyCors(req, res) {
   const h = new Headers(res.headers);
-  h.set('Access-Control-Allow-Origin', '*');
-  h.set('Access-Control-Allow-Headers', 'Content-Type, X-Api-Key, Authorization, X-Request-Id');
-  h.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  const origin = req.headers.get('origin') || '';
+  if (origin && CORS_ORIGINS.has(origin)) {
+    h.set('Access-Control-Allow-Origin', origin);
+    h.set('Vary', 'Origin');
+    h.set('Access-Control-Allow-Headers', 'Content-Type, X-Api-Key, Authorization, X-Request-Id');
+    h.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  }
   h.set('Cache-Control', 'no-store');
   return new Response(res.body, { status: res.status, headers: h });
+}
+
+function cors(req, res) {
+  return applyCors(req, res);
 }
 
 async function readJson(req) {
@@ -120,17 +135,19 @@ const publicDeposit = (d) => ({
 export async function handleApi(req, url, path) {
   // CORS preflight
   if (req.method === 'OPTIONS') {
-    return new Response(null, { status: 204, headers: {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Headers': 'Content-Type, X-Api-Key, Authorization',
-      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Max-Age': '86400',
-    } });
+    const origin = req.headers.get('origin') || '';
+    const headers = { 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Max-Age': '86400' };
+    if (origin && CORS_ORIGINS.has(origin)) {
+      headers['Access-Control-Allow-Origin'] = origin;
+      headers.Vary = 'Origin';
+      headers['Access-Control-Allow-Headers'] = 'Content-Type, X-Api-Key, Authorization';
+    }
+    return new Response(null, { status: 204, headers });
   }
 
   // ---------- OpenAPI index ----------
   if (path === '/api/v1' && req.method === 'GET') {
-    return cors(json({
+    return cors(req, json({
       name: CONFIG.brand, version: 'v1', base: `${CONFIG.baseUrl}/api/v1`,
       docs: `${CONFIG.baseUrl}/docs/api`,
       auth: 'X-Api-Key: smm_... atau Authorization: Bearer smm_...',
@@ -149,7 +166,7 @@ export async function handleApi(req, url, path) {
     if (req.method !== 'POST') return apiError(405, 'Gunakan POST');
     const body = await readJson(req);
     if (body == null) return apiError(400, 'Body tidak valid');
-    return cors(await handleV2(req, body));
+    return cors(req, await handleV2(req, body));
   }
 
   // ---------- API v1 (REST) ----------
@@ -184,7 +201,7 @@ export async function handleApi(req, url, path) {
     h.set('X-RateLimit-Remaining', String(rl.remaining));
     result = new Response(result.body, { status: result.status, headers: h });
   }
-  return cors(result);
+  return cors(req, result);
 }
 
 /* ---------------------------------------------------------------------------

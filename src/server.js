@@ -210,16 +210,24 @@ export async function handle(req) {
   if (path === '/api/otp/forgot' && method === 'POST') {
     const body = await readBody(req);
     if (!csrfOk({ ...req, body })) return json({ ok: false, error: 'Sesi kedaluwarsa.' }, 403);
-    const ts = await verifyTurnstile(body['cf-turnstile-response'], clientIp(req));
+    const ip = clientIp(req) || 'local';
+    // Throttle per IP & per email (anti-enumerasi + anti-spam OTP).
+    if (!rateLimit(`forgot:ip:${ip}`, 10, 60 * 60_000).allowed
+      || !rateLimit(`forgot:email:${String(body.email || '').trim().toLowerCase()}`, 5, 60 * 60_000).allowed) {
+      return json({ ok: false, error: 'Terlalu banyak permintaan. Coba lagi nanti.' }, 429);
+    }
+    const ts = await verifyTurnstile(body['cf-turnstile-response'], ip);
     if (!ts.ok) return json({ ok: false, error: ts.error });
     const email = String(body.email || '').trim().toLowerCase();
     const user = userByEmail(email);
-    if (!user) return json({ ok: false, error: 'Email tidak terdaftar.' });
+    // Respons seragam: email tidak terdaftar / nomor tidak valid tidak
+    // dibedakan, agar endpoint tidak bisa dipakai memetakan akun.
+    if (!user) return json({ ok: true });
     const phone = normalizePhone(user.phone);
-    if (!/^62\d{8,14}$/.test(phone)) return json({ ok: false, error: 'Nomor WhatsApp akun tidak valid. Hubungi support.' });
+    if (!/^62\d{8,14}$/.test(phone)) return json({ ok: true });
     const code = saveOtp({ phone, email, purpose: 'reset' });
     const r = await wa.sendMessage(phone, wa.otpMessage(code));
-    if (!r.ok) return json({ ok: false, error: `Gagal mengirim OTP: ${r.error}` });
+    if (!r.ok) return json({ ok: false, error: 'Gagal mengirim OTP. Coba lagi nanti.' });
     return json({ ok: true });
   }
 
@@ -283,9 +291,15 @@ export async function handle(req) {
     const tsc = turnstileConfig();
     const tsPage = tsc.required && tsc.pages.includes('forgot') ? tsc : null;
     if (!csrfOk({ ...req, body })) return html(forgotPage({ error: 'Sesi kedaluwarsa.', csrf: body.csrf, turnstile: tsPage }), 403);
+    const ip = clientIp(req) || 'local';
+    if (!rateLimit(`reset:ip:${ip}`, 10, 60 * 60_000).allowed
+      || !rateLimit(`reset:email:${String(body.email || '').trim().toLowerCase()}`, 5, 60 * 60_000).allowed) {
+      return html(forgotPage({ error: 'Terlalu banyak percobaan. Coba lagi nanti.', csrf: body.csrf, turnstile: tsPage }), 429);
+    }
     const email = String(body.email || '').trim().toLowerCase();
     const user = userByEmail(email);
-    if (!user) return html(forgotPage({ error: 'Email tidak terdaftar.', csrf: body.csrf, turnstile: tsPage }), 404);
+    // Respons seragam untuk email tidak terdaftar (anti-enumerasi akun).
+    if (!user) return html(forgotPage({ error: 'Kode OTP atau email tidak cocok.', csrf: body.csrf, turnstile: tsPage }), 400);
     const phone = normalizePhone(user.phone);
     const otpCheck = verifyOtp({ phone, code: body.otp, purpose: 'reset' });
     if (!otpCheck.ok) return html(forgotPage({ error: otpCheck.error, csrf: body.csrf, turnstile: tsPage }), 400);
