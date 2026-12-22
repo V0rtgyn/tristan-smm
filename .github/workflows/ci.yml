@@ -1,0 +1,107 @@
+name: CI
+
+on:
+  push:
+    branches: [main, feat/orchestration]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# Fase 4 (K44): CI SMM — Bun + smoke + CSPRNG + signature + audit + gitleaks/SAST.
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NODE_ENV: test
+      PORT: "3000"
+      DATA_DIR: /tmp/smm-data
+      ADMIN_EMAIL: admin@tristan.center
+      ADMIN_NAME: Admin Tristan SMM
+      ADMIN_PASSWORD: ci-admin-password-2026
+      SERVICE_SYNC: "0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+
+      - name: Install dependencies (lockfile)
+        run: bun install --frozen-lockfile
+
+      - name: Uji CSPRNG token & sesi
+        run: bun test/csprng.mjs
+
+      - name: Start server
+        run: |
+          mkdir -p "$DATA_DIR"
+          bun src/index.js > "$RUNNER_TEMP/smm.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/smm.pid"
+          for i in $(seq 1 40); do
+            if curl -fsS "http://127.0.0.1:${PORT}/health" >/dev/null; then
+              exit 0
+            fi
+            sleep 0.5
+          done
+          echo "Server gagal start; log:"
+          cat "$RUNNER_TEMP/smm.log"
+          exit 1
+
+      - name: Smoke test halaman inti
+        env:
+          BASE_URL: http://127.0.0.1:3000
+        run: bun test/smoke.mjs
+
+      - name: Uji signature webhook & WA
+        run: bun run test:signature
+
+      - name: Stop server
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/smm.pid" ]; then
+            kill "$(cat "$RUNNER_TEMP/smm.pid")" 2>/dev/null || true
+          fi
+
+      - name: Audit dependencies
+        run: bun audit --audit-level=high
+        continue-on-error: false
+
+  security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Secret scan (gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: SAST ringan (Semgrep OSS)
+        continue-on-error: true
+        run: |
+          python -m pip install --quiet semgrep
+          semgrep scan --config=auto --severity=ERROR --sarif --output=semgrep.sarif
+
+      - name: Unggah hasil SAST
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: semgrep-sarif
+          path: semgrep.sarif
+          if-no-files-found: ignore
