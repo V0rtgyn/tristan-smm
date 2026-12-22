@@ -9,6 +9,7 @@ export const db = new Database(path.join(DATA_DIR, 'smm.db'), { create: true });
 
 db.exec(`
 PRAGMA journal_mode = WAL;
+PRAGMA synchronous = NORMAL;
 PRAGMA foreign_keys = ON;
 PRAGMA busy_timeout = 5000;
 
