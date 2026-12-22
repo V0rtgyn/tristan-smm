@@ -4,10 +4,13 @@
 set -euo pipefail
 
 SRC="${1:-/root/smm}"
-SSH_KEY="$HOME/.ssh/id_ed25519_pve"
+SSH_KEY="$HOME/.ssh/id_ed25519_deploy_pve"
 PVE="root@10.0.32.36"
 CT=161
 TGZ="/tmp/opencode/smm-deploy.tgz"
+
+echo "==> pra-cek (instalasi produksi wajib lockfile)"
+[ -f "$SRC/bun.lock" ] || { echo "!! bun.lock tidak ada di $SRC" >&2; exit 1; }
 
 echo "==> paket kode (tanpa .env / data / node_modules / .git)"
 tar -czf "$TGZ" \
@@ -26,7 +29,7 @@ echo "==> sinkron .env produksi (stdin, tanpa file /tmp) + install dependensi"
 ssh -i "$SSH_KEY" -o StrictHostKeyChecking=yes -o BatchMode=yes "$PVE" \
   "pct exec $CT -- bash -c 'umask 077; cat > /opt/smm/.env.prod && chmod 600 /opt/smm/.env.prod'" < "$SRC/.env"
 ssh -i "$SSH_KEY" -o StrictHostKeyChecking=yes -o BatchMode=yes "$PVE" \
-  "pct exec $CT -- bash -c '[ -f /opt/smm/.env ] || mv /opt/smm/.env.prod /opt/smm/.env; rm -f /opt/smm/.env.prod; cd /opt/smm && /usr/local/bin/bun install --silent'"
+  "pct exec $CT -- bash -c '[ -f /opt/smm/.env ] || mv /opt/smm/.env.prod /opt/smm/.env; rm -f /opt/smm/.env.prod; cd /opt/smm && /usr/local/bin/bun install --frozen-lockfile --production'"
 
 echo "==> restart service & health check"
 ssh -i "$SSH_KEY" -o StrictHostKeyChecking=yes -o BatchMode=yes "$PVE" \
