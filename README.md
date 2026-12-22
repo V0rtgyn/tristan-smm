@@ -141,3 +141,13 @@ Skrip mengirim kode ke CT 161 (`10.0.32.87`), memasang dependensi, dan me-restar
 
 DNS internal `smm.tristan.center` juga didaftarkan di PowerDNS CT 102 (zone `tristan.center`)
 agar CT lain (TristanPay/TristanPay gateway) bisa me-resolve callback webhook.
+
+## CI
+
+GitHub Actions: `.github/workflows/ci.yml` (push `main`/`feat/orchestration`,
+pull request ke `main`, dan manual).
+
+- **test** — Bun `1.4.5`, `bun install --frozen-lockfile`, uji CSPRNG, start server
+  test, smoke test halaman inti, signature webhook/WA, dan `bun audit --audit-level=high`.
+- **security** — gitleaks (blocking) + Semgrep OSS `--config=auto` (SARIF artifact).
+- Allowlist gitleaks hanya untuk fixture uji dan contoh env (`.gitleaks.toml`).
