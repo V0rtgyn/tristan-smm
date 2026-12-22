@@ -76,8 +76,11 @@ export function registerPage(req, { error = '', ok = '', values = {}, csrf = '',
         </div>
         <span class="hint" id="otpHint">Tekan "Kirim" untuk menerima kode OTP di WhatsApp.</span>
       </div>
-      <label class="row small" style="gap:8px;margin:6px 0 18px;color:var(--muted);align-items:flex-start">
-        <input type="checkbox" required style="width:auto;margin-top:3px"> Saya menyetujui <a href="/ketentuan-layanan" target="_blank" rel="noopener" style="color:var(--neon-cyan)">syarat &amp; ketentuan</a> serta <a href="/kebijakan-privasi" target="_blank" rel="noopener" style="color:var(--neon-cyan)">kebijakan privasi</a>.
+      <label class="row small" style="gap:8px;margin:6px 0 10px;color:var(--muted);align-items:flex-start">
+        <input type="checkbox" name="consent" value="1" required style="width:auto;margin-top:3px"> Saya menyetujui <a href="/ketentuan-layanan" target="_blank" rel="noopener" style="color:var(--neon-cyan)">Ketentuan Layanan v1.1</a> serta <a href="/kebijakan-privasi" target="_blank" rel="noopener" style="color:var(--neon-cyan)">Kebijakan Privasi v1.1</a>.
+      </label>
+      <label class="row small" style="gap:8px;margin:0 0 18px;color:var(--muted);align-items:flex-start">
+        <input type="checkbox" name="marketing_wa_consent" value="1" style="width:auto;margin-top:3px"> (Opsional) Saya setuju menerima informasi/promosi via WhatsApp.
       </label>
       <button class="btn btn-primary btn-block btn-lg" type="submit" id="regBtn" disabled>Verifikasi & Daftar</button>
     </form>

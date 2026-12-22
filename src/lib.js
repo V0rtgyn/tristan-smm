@@ -124,12 +124,19 @@ export function userById(id) {
 export function userByEmail(email) {
   return db.query('SELECT * FROM users WHERE email = ?').get(String(email).toLowerCase());
 }
-export async function createUser({ name, email, phone, password, parentId, role = 'member' }) {
+export async function createUser({
+  name, email, phone, password, parentId, role = 'member',
+  consentPrivacyVersion = null, consentTosVersion = null, consentAcceptedAt = null,
+  marketingWaConsent = 0, marketingWaConsentAt = null,
+}) {
   const hash = await hashPassword(password);
+  const mk = marketingWaConsent ? 1 : 0;
   const info = db.query(`
-    INSERT INTO users (name, email, phone, password_hash, role, ref_code, parent_id, status, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?)`)
-    .run(name, String(email).toLowerCase(), phone || '', hash, role, refCode(name), parentId ?? null, now());
+    INSERT INTO users (name, email, phone, password_hash, role, ref_code, parent_id, status, created_at,
+      consent_privacy_version, consent_tos_version, consent_accepted_at, marketing_wa_consent, marketing_wa_consent_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?)`)
+    .run(name, String(email).toLowerCase(), phone || '', hash, role, refCode(name), parentId ?? null, now(),
+      consentPrivacyVersion, consentTosVersion, consentAcceptedAt, mk, mk ? (marketingWaConsentAt ?? now()) : null);
   return userById(Number(info.lastInsertRowid));
 }
 

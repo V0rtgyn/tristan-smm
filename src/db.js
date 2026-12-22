@@ -24,7 +24,12 @@ CREATE TABLE IF NOT EXISTS users (
   balance INTEGER NOT NULL DEFAULT 0,
   ref_code TEXT NOT NULL UNIQUE,
   parent_id INTEGER REFERENCES users(id),
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  consent_privacy_version TEXT,
+  consent_tos_version TEXT,
+  consent_accepted_at INTEGER,
+  marketing_wa_consent INTEGER NOT NULL DEFAULT 0,
+  marketing_wa_consent_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_users_parent ON users(parent_id);
 
@@ -177,6 +182,21 @@ CREATE TABLE IF NOT EXISTS api_logs (
 );
 CREATE INDEX IF NOT EXISTS idx_api_logs_key ON api_logs(api_key_id, created_at);
 `);
+
+// Migrasi aditif: bukti persetujuan pendaftaran (T-LEG-05).
+try {
+  const ucols = db.query('PRAGMA table_info(users)').all().map(c => c.name);
+  const consentCols = [
+    ['consent_privacy_version', 'TEXT'],
+    ['consent_tos_version', 'TEXT'],
+    ['consent_accepted_at', 'INTEGER'],
+    ['marketing_wa_consent', 'INTEGER NOT NULL DEFAULT 0'],
+    ['marketing_wa_consent_at', 'INTEGER'],
+  ];
+  for (const [name, def] of consentCols) {
+    if (!ucols.includes(name)) db.exec(`ALTER TABLE users ADD COLUMN ${name} ${def}`);
+  }
+} catch {}
 
 export const now = () => Date.now();
 export const num = (v, def = 0) => {

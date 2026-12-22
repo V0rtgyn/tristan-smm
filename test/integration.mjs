@@ -56,7 +56,7 @@ if (regRow?.code) {
   r = await fetch(BASE + '/register', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded', Cookie: hdr() },
-    body: new URLSearchParams({ name: 'Uji SMM', email, phone: '6281234567890', password: 'rahasia123', otp: regRow.code, csrf }),
+    body: new URLSearchParams({ name: 'Uji SMM', email, phone: '6281234567890', password: 'rahasia123', otp: regRow.code, csrf, consent: '1' }),
     redirect: 'manual',
   });
   absorb(r);

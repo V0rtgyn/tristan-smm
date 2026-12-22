@@ -306,12 +306,20 @@ export async function handle(req) {
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return fail('Email tidak valid.');
     if (!/^62\d{8,14}$/.test(phone)) return fail('Nomor WhatsApp tidak valid.');
     if (password.length < 6) return fail('Kata sandi minimal 6 karakter.');
+    const granted = (v) => ['1', 'on', 'true', 'yes'].includes(String(v || '').toLowerCase());
+    if (!granted(body.consent)) return fail('Anda harus menyetujui Ketentuan Layanan dan Kebijakan Privasi.');
+    const marketingWa = granted(body.marketing_wa_consent);
+    const acceptedAt = now();
     if (userByEmail(email)) return fail('Email sudah terdaftar.');
     if (db.query('SELECT 1 FROM users WHERE phone = ?').get(phone)) return fail('Nomor WhatsApp sudah terdaftar.');
     const otpCheck = verifyOtp({ phone, email, code: body.otp, purpose: 'register' });
     if (!otpCheck.ok) return fail(otpCheck.error);
     const parent = body.ref ? db.query('SELECT id FROM users WHERE ref_code = ?').get(String(body.ref).toUpperCase()) : null;
-    const user = await createUser({ name, email, phone, password, parentId: parent?.id ?? null });
+    const user = await createUser({
+      name, email, phone, password, parentId: parent?.id ?? null,
+      consentPrivacyVersion: '1.1', consentTosVersion: '1.1', consentAcceptedAt: acceptedAt,
+      marketingWaConsent: marketingWa ? 1 : 0, marketingWaConsentAt: marketingWa ? acceptedAt : null,
+    });
     const token = createSession(user.id);
     if (CONFIG.wa.enabled) wa.notify(user.phone, wa.welcomeMessage(user)).catch(() => {});
     return redirect('/dashboard', { 'Set-Cookie': setCookie('smm_session', token, { maxAge: CONFIG.sessionTtlDays * 86400 }) });

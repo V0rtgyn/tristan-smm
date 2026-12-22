@@ -1,6 +1,5 @@
 import { CONFIG, esc, rupiah } from './lib.js';
 import { THEME_CSS, APP_JS } from './theme.js';
-import { PSE_BADGE_CSS, PSE_BADGE_HTML } from './pse-badge.js';
 
 export const ICONS = {
   home: '◈', services: '❖', deposit: '◇', orders: '▤', wallet: '▣', profile: '◉',
@@ -41,11 +40,10 @@ export function page({ title, body, head = '', bodyClass = '', script = '', csrf
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='24' fill='%230b1120'/><text x='50' y='70' font-size='56' text-anchor='middle' fill='%2322d3ee' font-family='sans-serif' font-weight='900'>T</text></svg>">
 ${tsHead}
-<style>${THEME_CSS}${PSE_BADGE_CSS}${head}</style>
+<style>${THEME_CSS}${head}</style>
 </head>
 <body class="${bodyClass}">
 ${body}
-${PSE_BADGE_HTML}
 <script>${APP_JS}${script}</script>
 </body>
 </html>`;

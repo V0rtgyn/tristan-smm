@@ -57,7 +57,7 @@ jobs:
         run: bun test/csprng.mjs
 
       - name: Uji konfigurasi keamanan, header & badge PSE (Fase 0.3 / K51)
-        run: bun test/config.mjs && bun test/pse-badge.mjs && bun test/security-headers.mjs
+        run: bun test/config.mjs && bun test/pse-badge.mjs && bun test/security-headers.mjs && bun test/consent.mjs
 
       - name: Start server
         run: |

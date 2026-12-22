@@ -93,6 +93,12 @@ console.log('\n== Header keamanan & aset publik ==');
       && text.includes(needle) && secHeadersOk(res);
     if (!pass) failed++;
     console.log(`${pass ? '✓' : '✗'} ${p} → ${res.status} text/html + isi + header keamanan`);
+    const legalOk = text.includes('Versi <b>1.1</b>') && text.includes('Berlaku efektif <b>23 Desember 2026</b>')
+      && text.includes('Riwayat Perubahan') && !text.includes('031820')
+      && !text.includes('class="pse-badge"')
+      && text.includes('Portal &amp; Direktori Ekosistem Tristan terdaftar sebagai PSE Lingkup Privat');
+    if (!legalOk) failed++;
+    console.log(`${legalOk ? '✓' : '✗'} ${p} versi 1.1 + status PSE netral tanpa nomor root`);
   }
 }
 
@@ -105,22 +111,58 @@ const checks = [
   ['hero heading', html.includes('Engagement')],
   ['faq', html.includes('faq')],
   ['footer', html.includes('footer')],
-  ['badge PSE di landing', html.includes('class="pse-badge"') && html.includes('031820.01/DJAI.PSE/12/2026')],
-  ['CSS badge PSE', html.includes('.pse-badge{')],
+  ['tanpa badge PSE bernomor di landing', !html.includes('031820') && !html.includes('class="pse-badge"')],
+  ['landing tidak mengklaim SMM terdaftar PSE', !html.includes('Tristan SMM terdaftar')],
   ['tautan legal di footer', html.includes('href="/kebijakan-privasi"') && html.includes('href="/ketentuan-layanan"')],
 ];
 for (const [n, v] of checks) { if (!v) failed++; console.log(`${v ? '✓' : '✗'} landing: ${n}`); }
 
 {
   const loginHtml = await (await fetch(BASE + '/login')).text();
-  const pass = loginHtml.includes('class="pse-badge"');
+  const pass = !loginHtml.includes('031820') && !loginHtml.includes('class="pse-badge"');
   if (!pass) failed++;
-  console.log(`${pass ? '✓' : '✗'} badge PSE di halaman login`);
-  const regHtml = await (await fetch(BASE + '/register')).text();
+  console.log(`${pass ? '✓' : '✗'} tanpa badge PSE bernomor di halaman login`);
+  const regRes = await fetch(BASE + '/register', { redirect: 'manual' });
+  const regHtml = await regRes.text();
   const linkOk = regHtml.includes('href="/ketentuan-layanan"') && regHtml.includes('href="/kebijakan-privasi"')
     && regHtml.includes('target="_blank"') && regHtml.includes('rel="noopener"');
   if (!linkOk) failed++;
   console.log(`${linkOk ? '✓' : '✗'} tautan legal di checkbox pendaftaran (_blank + noopener)`);
+  const consentOk = regHtml.includes('name="consent"') && regHtml.includes('required')
+    && regHtml.includes('name="marketing_wa_consent"')
+    && regHtml.includes('Ketentuan Layanan v1.1') && regHtml.includes('Kebijakan Privasi v1.1');
+  if (!consentOk) failed++;
+  console.log(`${consentOk ? '✓' : '✗'} checkbox persetujuan wajib + pemasaran WA terpisah + versi 1.1`);
+  if (!(!regHtml.includes('031820'))) { failed++; console.log('✗ halaman register memuat nomor TDPSE root'); }
+  else console.log('✓ halaman register tanpa nomor TDPSE root');
+
+  // POST /register tanpa centang persetujuan wajib ditolak 400 (sebelum OTP).
+  const csrfCookie = (regRes.headers.getSetCookie?.() || []).map((sc) => sc.split(';')[0]).find((x) => x.startsWith('smm_csrf=')) || '';
+  const csrfVal = decodeURIComponent(csrfCookie.split('=').slice(1).join('='));
+  const regPost = await fetch(BASE + '/register', {
+    method: 'POST', redirect: 'manual',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded', Cookie: csrfCookie },
+    body: new URLSearchParams({
+      csrf: csrfVal, name: 'Pengguna Tolak', email: `tolak${Date.now()}@x.id`, phone: '081234567899', password: 'rahasia123',
+    }).toString(),
+  });
+  const regPostHtml = await regPost.text();
+  const rejectOk = regPost.status === 400 && regPostHtml.includes('menyetujui Ketentuan Layanan');
+  if (!rejectOk) failed++;
+  console.log(`${rejectOk ? '✓' : '✗'} register tanpa persetujuan ditolak 400 (${regPost.status})`);
+
+  // Dengan persetujuan utama (tanpa opt-in pemasaran) lolos validasi consent → gagal di OTP.
+  const regPost2 = await fetch(BASE + '/register', {
+    method: 'POST', redirect: 'manual',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded', Cookie: csrfCookie },
+    body: new URLSearchParams({
+      csrf: csrfVal, name: 'Pengguna Setuju', email: `setuju${Date.now()}@x.id`, phone: '081234567898', password: 'rahasia123', consent: '1',
+    }).toString(),
+  });
+  const regPost2Html = await regPost2.text();
+  const mainOk = regPost2.status === 400 && regPost2Html.includes('Kode OTP') && !regPost2Html.includes('menyetujui Ketentuan Layanan');
+  if (!mainOk) failed++;
+  console.log(`${mainOk ? '✓' : '✗'} persetujuan utama tanpa opt-in pemasaran lolos validasi consent (${regPost2.status})`);
 }
 
 // Panel utama: login admin bila kredensial CI tersedia (tanpa menyentuh data lain).
@@ -145,9 +187,9 @@ if (process.env.ADMIN_PASSWORD) {
   }));
   const dash = await fetch(BASE + '/dashboard', { headers: { Cookie: ck() }, redirect: 'manual' });
   const dashHtml = await dash.text();
-  const pass = dash.status === 200 && dashHtml.includes('class="pse-badge"') && secHeadersOk(dash);
+  const pass = dash.status === 200 && !dashHtml.includes('031820') && !dashHtml.includes('class="pse-badge"') && secHeadersOk(dash);
   if (!pass) failed++;
-  console.log(`${pass ? '✓' : '✗'} dashboard login: badge PSE + header keamanan (${dash.status})`);
+  console.log(`${pass ? '✓' : '✗'} dashboard login: tanpa badge PSE bernomor + header keamanan (${dash.status})`);
 }
 
 console.log(failed ? `\n${failed} pemeriksaan gagal` : '\nSemua pemeriksaan lolos');
