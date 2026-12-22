@@ -1,3 +1,4 @@
+import { applySecurityHeaders } from './security-headers.js';
 import { handle } from './server.js';
 import { CONFIG, cleanupSessions, assertSecureConfig } from './lib.js';
 import { seed } from './seed.js';
@@ -41,14 +42,14 @@ const server = Bun.serve({
   port: CONFIG.port,
   hostname: CONFIG.host,
   fetch(req) {
-    return handle(req).catch((err) => {
+    return handle(req).then(applySecurityHeaders).catch((err) => {
       console.error('Request error:', err);
-      return new Response('Terjadi kesalahan server', { status: 500 });
+      return applySecurityHeaders(new Response('Terjadi kesalahan server', { status: 500 }));
     });
   },
   error(err) {
     console.error('Server error:', err);
-    return new Response('Server error', { status: 500 });
+    return applySecurityHeaders(new Response('Server error', { status: 500 }));
   },
 });
 

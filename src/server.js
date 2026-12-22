@@ -122,6 +122,27 @@ export async function handle(req) {
     });
   }
 
+  // ---------- Public assets & dokumen hukum ----------
+  // Aset logo PSE/Komdigi (publik, tanpa auth — dipakai badge footer).
+  if ((path === '/logo-pse.png' || path === '/logo-komdigi.png') && method === 'GET') {
+    const f = Bun.file(new URL(`../public${path}`, import.meta.url));
+    if (await f.exists()) {
+      return new Response(f, { headers: { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=86400' } });
+    }
+  }
+  const LEGAL_PAGES = {
+    '/kebijakan-privasi': 'kebijakan-privasi.html',
+    '/kebijakan-privasi.html': 'kebijakan-privasi.html',
+    '/ketentuan-layanan': 'ketentuan-layanan.html',
+    '/ketentuan-layanan.html': 'ketentuan-layanan.html',
+  };
+  if (LEGAL_PAGES[path] && method === 'GET') {
+    const f = Bun.file(new URL(`../public/${LEGAL_PAGES[path]}`, import.meta.url));
+    if (await f.exists()) {
+      return new Response(f, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=3600' } });
+    }
+  }
+
   // ---------- Webhook TristanPay (raw body) ----------
   if ((path === '/webhook/tristanpay' || path === '/api/webhooks/tristan-pay') && method === 'POST') {
     if (!rateLimit(`webhook:tp:${clientIp(req) || 'local'}`, 300, 60_000).allowed) return json({ ok: false, error: 'rate limited' }, 429);

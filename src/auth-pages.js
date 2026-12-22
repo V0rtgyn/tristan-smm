@@ -20,7 +20,7 @@ function authShell({ title, heading, sub, form, csrf = '', turnstile = null }) {
             <div class="t"><b>∞</b><span>Layanan</span></div>
           </div>
         </div>
-        <p class="tiny muted">© ${new Date().getFullYear()} ${esc(CONFIG.brand)}</p>
+        <p class="tiny muted">© ${new Date().getFullYear()} ${esc(CONFIG.brand)} · <a href="/kebijakan-privasi" target="_blank" rel="noopener">Kebijakan Privasi</a> · <a href="/ketentuan-layanan" target="_blank" rel="noopener">Ketentuan Layanan</a></p>
       </div>
       <div class="auth-main">
         <div class="auth-card">
@@ -77,7 +77,7 @@ export function registerPage(req, { error = '', ok = '', values = {}, csrf = '',
         <span class="hint" id="otpHint">Tekan "Kirim" untuk menerima kode OTP di WhatsApp.</span>
       </div>
       <label class="row small" style="gap:8px;margin:6px 0 18px;color:var(--muted);align-items:flex-start">
-        <input type="checkbox" required style="width:auto;margin-top:3px"> Saya menyetujui syarat & ketentuan serta kebijakan privasi.
+        <input type="checkbox" required style="width:auto;margin-top:3px"> Saya menyetujui <a href="/ketentuan-layanan" target="_blank" rel="noopener" style="color:var(--neon-cyan)">syarat &amp; ketentuan</a> serta <a href="/kebijakan-privasi" target="_blank" rel="noopener" style="color:var(--neon-cyan)">kebijakan privasi</a>.
       </label>
       <button class="btn btn-primary btn-block btn-lg" type="submit" id="regBtn" disabled>Verifikasi & Daftar</button>
     </form>
