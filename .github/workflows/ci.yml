@@ -102,6 +102,10 @@ jobs:
       - name: Build image (OCI)
         run: docker build -t tristan-smm:ci .
 
+      - name: Verifikasi aset publik ada di image (K51c)
+        run: |
+          docker run --rm --entrypoint sh tristan-smm:ci -c 'test -s public/logo-pse.png && test -s public/logo-komdigi.png && test -s public/kebijakan-privasi.html && test -s public/ketentuan-layanan.html && echo "public/ lengkap di image"'
+
   security:
     runs-on: ubuntu-latest
     timeout-minutes: 15

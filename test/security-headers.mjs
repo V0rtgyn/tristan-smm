@@ -24,11 +24,19 @@ for (const directive of [
   "connect-src 'self' https://challenges.cloudflare.com",
   "font-src 'self' data: https://fonts.gstatic.com",
   "base-uri 'self'",
+  "object-src 'none'",
+  "worker-src 'self'",
   "form-action 'self'",
   "frame-ancestors 'none'",
 ]) ok(csp.includes(directive), `CSP memuat ${directive}`);
 ok(!csp.includes("'unsafe-eval'"), 'CSP tanpa unsafe-eval');
 ok(!/(^|[\s;])\*([\s;]|$)/.test(csp), 'CSP tanpa wildcard *');
+{
+  // K51c: direktif harus persis, bukan sekadar substring.
+  const directives = csp.split(';').map((d) => d.trim());
+  ok(directives.includes("object-src 'none'"), "object-src ditutup total ('none')");
+  ok(directives.includes("worker-src 'self'"), "worker-src hanya origin sendiri (tanpa blob:/wildcard)");
+}
 
 console.log('== Header nilai tetap ==');
 ok(SECURITY_HEADERS['X-Frame-Options'] === 'DENY', 'X-Frame-Options DENY');
@@ -55,6 +63,19 @@ console.log('== Penambahan header ==');
   const res = applySecurityHeaders(new Response(null, { status: 302, headers: { Location: '/login' } }));
   ok(res.status === 302 && res.headers.get('location') === '/login', 'redirect mempertahankan status + Location');
   ok(res.headers.get('x-frame-options') === 'DENY', 'header keamanan ada pada redirect');
+}
+{
+  // K51c: wrapper tidak boleh menggabungkan/menghapus multiple Set-Cookie.
+  const h = new Headers({ 'Content-Type': 'text/html; charset=utf-8', Location: '/dashboard' });
+  h.append('Set-Cookie', 'sesi_uji=abc123; Path=/; HttpOnly; SameSite=Lax');
+  h.append('Set-Cookie', 'csrf_uji=def456; Path=/; SameSite=Lax');
+  const res = applySecurityHeaders(new Response(null, { status: 302, headers: h }));
+  const cookies = res.headers.getSetCookie();
+  ok(res.status === 302 && res.headers.get('location') === '/dashboard', 'multi-header: status + Location dipertahankan');
+  ok(res.headers.get('content-type') === 'text/html; charset=utf-8', 'multi-header: Content-Type dipertahankan');
+  ok(cookies.length === 2 && cookies[0].startsWith('sesi_uji=') && cookies[1].startsWith('csrf_uji='),
+    'multi-header: dua Set-Cookie tetap terpisah');
+  ok(res.headers.get('x-frame-options') === 'DENY', 'multi-header: header keamanan ditambahkan');
 }
 {
   const res = applySecurityHeaders(new Response(null, { status: 204 }));

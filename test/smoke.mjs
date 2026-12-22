@@ -44,6 +44,8 @@ function secHeadersOk(res) {
     && (h.get('permissions-policy') || '').includes('camera=()')
     && csp.includes("default-src 'self'")
     && csp.includes("frame-ancestors 'none'")
+    && csp.includes("object-src 'none'")
+    && csp.includes("worker-src 'self'")
     && csp.includes('https://challenges.cloudflare.com')
     && !csp.includes("'unsafe-eval'");
 }
@@ -56,6 +58,9 @@ async function checkPngRoute(path) {
   const okCt = ct.startsWith('image/png');
   if (!okCt) failed++;
   console.log(`${okCt ? '✓' : '✗'} ${path} content-type image/png (${ct || '-'})`);
+  const okCache = (res.headers.get('cache-control') || '').includes('max-age=86400');
+  if (!okCache) failed++;
+  console.log(`${okCache ? '✓' : '✗'} ${path} Cache-Control dipertahankan`);
   const buf = new Uint8Array(await res.arrayBuffer());
   const okPng = buf.length > 1000 && buf[0] === 0x89 && buf[1] === 0x50;
   if (!okPng) failed++;
@@ -99,6 +104,17 @@ console.log('\n== Header keamanan & aset publik ==');
       && text.includes('Portal &amp; Direktori Ekosistem Tristan terdaftar sebagai PSE Lingkup Privat');
     if (!legalOk) failed++;
     console.log(`${legalOk ? '✓' : '✗'} ${p} versi 1.1 + status PSE netral tanpa nomor root`);
+  }
+
+  // K51c: negatif path traversal / prototipe → 404, tanpa isi berkas internal.
+  for (const p of ['/..%2f.env', '/%2e%2e/.env', '/logo-pse.png/..%2f.env', '/__proto__']) {
+    const res = await fetch(BASE + p, { redirect: 'manual' });
+    const text = await res.text();
+    const pass = res.status === 404
+      && !/SESSION_SECRET|TRISTANPAY_API_KEY|ADMIN_PASSWORD|DATABASE_URL/.test(text)
+      && secHeadersOk(res);
+    if (!pass) failed++;
+    console.log(`${pass ? '✓' : '✗'} traversal ${p} → ${res.status}, tanpa isi internal + header keamanan`);
   }
 }
 
@@ -180,11 +196,20 @@ if (process.env.ADMIN_PASSWORD) {
   absorb(lg);
   const lh = await lg.text();
   const csrf = lh.match(/name="csrf" value="([^"]+)"/)?.[1] || '';
-  absorb(await fetch(BASE + '/login', {
+  const loginRes = await fetch(BASE + '/login', {
     method: 'POST', redirect: 'manual',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded', Cookie: ck() },
     body: new URLSearchParams({ email: process.env.ADMIN_EMAIL || 'admin@tristan.center', password: process.env.ADMIN_PASSWORD, csrf }).toString(),
-  }));
+  });
+  absorb(loginRes);
+  {
+    // K51c: wrapper header wajib mempertahankan Location + Set-Cookie sesi.
+    const lc = loginRes.headers.getSetCookie?.() || [];
+    const loginPreserved = loginRes.status === 302 && loginRes.headers.get('location') === '/dashboard'
+      && lc.length === 1 && lc[0].startsWith('smm_session=');
+    if (!loginPreserved) failed++;
+    console.log(`${loginPreserved ? '✓' : '✗'} login: 302 Location /dashboard + 1 Set-Cookie smm_session (${loginRes.status}, ${lc.length} cookie)`);
+  }
   const dash = await fetch(BASE + '/dashboard', { headers: { Cookie: ck() }, redirect: 'manual' });
   const dashHtml = await dash.text();
   const pass = dash.status === 200 && !dashHtml.includes('031820') && !dashHtml.includes('class="pse-badge"') && secHeadersOk(dash);

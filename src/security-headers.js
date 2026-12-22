@@ -8,6 +8,8 @@
  *   - Cloudflare Turnstile: script/frame/connect ke challenges.cloudflare.com;
  *   - Google Fonts: stylesheet fonts.googleapis.com & berkas font fonts.gstatic.com;
  *   - QR code dirender sebagai data: URL -> img-src data:.
+ * K51c: object-src ditutup total (tidak ada <object>/<embed>) dan worker dibatasi
+ * ke origin sendiri (tidak ada Worker/SharedWorker di template).
  * Tidak memakai 'unsafe-eval' maupun wildcard.
  */
 
@@ -20,6 +22,8 @@ const CSP = [
   "connect-src 'self' https://challenges.cloudflare.com",
   "font-src 'self' data: https://fonts.gstatic.com",
   "base-uri 'self'",
+  "object-src 'none'",
+  "worker-src 'self'",
   "form-action 'self'",
   "frame-ancestors 'none'",
 ].join('; ');
