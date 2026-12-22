@@ -24,12 +24,18 @@ ssh -i "$SSH_KEY" -o StrictHostKeyChecking=yes -o BatchMode=yes "$PVE" \
   "pct push $CT /tmp/smm-deploy.tgz /tmp/smm-deploy.tgz && \
    pct exec $CT -- bash -c 'mkdir -p /opt/smm && cd /opt/smm && tar -xzf /tmp/smm-deploy.tgz && rm -f /tmp/smm-deploy.tgz && chown -R smm:smm /opt/smm && chmod 600 /opt/smm/.env && chmod 700 /opt/smm/data'"
 
-echo "==> sinkron .env produksi (stdin, tanpa file /tmp) + install dependensi"
+echo "==> sinkron .env produksi + install dependensi"
 # .env dikirim lewat stdin SSH -> pct exec, tidak pernah ditulis ke /tmp host/CT.
+if [ -f "$SRC/.env" ]; then
+  ssh -i "$SSH_KEY" -o StrictHostKeyChecking=yes -o BatchMode=yes "$PVE" \
+    "pct exec $CT -- bash -c 'umask 077; cat > /opt/smm/.env.prod && chmod 600 /opt/smm/.env.prod'" < "$SRC/.env"
+  ssh -i "$SSH_KEY" -o StrictHostKeyChecking=yes -o BatchMode=yes "$PVE" \
+    "pct exec $CT -- bash -c '[ -f /opt/smm/.env ] || mv /opt/smm/.env.prod /opt/smm/.env; rm -f /opt/smm/.env.prod'"
+else
+  echo "    .env tidak ada di sumber rilis — .env produksi yang terpasang dipertahankan"
+fi
 ssh -i "$SSH_KEY" -o StrictHostKeyChecking=yes -o BatchMode=yes "$PVE" \
-  "pct exec $CT -- bash -c 'umask 077; cat > /opt/smm/.env.prod && chmod 600 /opt/smm/.env.prod'" < "$SRC/.env"
-ssh -i "$SSH_KEY" -o StrictHostKeyChecking=yes -o BatchMode=yes "$PVE" \
-  "pct exec $CT -- bash -c '[ -f /opt/smm/.env ] || mv /opt/smm/.env.prod /opt/smm/.env; rm -f /opt/smm/.env.prod; cd /opt/smm && /usr/local/bin/bun install --frozen-lockfile --production'"
+  "pct exec $CT -- bash -c 'cd /opt/smm && /usr/local/bin/bun install --frozen-lockfile --production'"
 
 echo "==> restart service & health check"
 ssh -i "$SSH_KEY" -o StrictHostKeyChecking=yes -o BatchMode=yes "$PVE" \
