@@ -53,4 +53,4 @@ const server = Bun.serve({
 });
 
 console.log(`${CONFIG.brand} berjalan di http://${CONFIG.host}:${CONFIG.port} (${CONFIG.env})`);
-console.log(`FYP: ${fyp.isEnabled() ? 'aktif' : 'nonaktif'} · TristanPay: ${CONFIG.tp.apiKey ? 'aktif' : 'dev'} · WhatsApp: ${CONFIG.wa.enabled ? 'aktif' : 'nonaktif'}`);
+console.log(`FYP: ${fyp.isEnabled() ? 'aktif' : 'nonaktif'} · TristanPay: ${CONFIG.tp.apiKey ? 'aktif' : 'NONAKTIF (API key kosong)'} · WhatsApp: ${CONFIG.wa.enabled ? 'aktif' : 'nonaktif'}`);

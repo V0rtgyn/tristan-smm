@@ -16,6 +16,16 @@ async function check(name, path, expect = 200, opts = {}) {
 }
 
 await check('health', '/health');
+{
+  const health = await fetch(BASE + '/health').then((r) => r.json()).catch(() => null);
+  const expectedTristanpay = (process.env.TRISTANPAY_API_KEY || '').trim() ? 'configured' : 'missing';
+  const healthChecks = [
+    ['health ok=true', health?.ok === true],
+    [`health integrations.tristanpay=${expectedTristanpay}`, health?.integrations?.tristanpay === expectedTristanpay],
+    ['health degraded berupa array', Array.isArray(health?.degraded)],
+  ];
+  for (const [n, v] of healthChecks) { if (!v) failed++; console.log(`${v ? '✓' : '✗'} ${n}`); }
+}
 await check('landing', '/');
 await check('login', '/login');
 await check('register', '/register');

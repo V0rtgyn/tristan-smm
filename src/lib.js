@@ -276,17 +276,9 @@ export function verifyTpRequest(rawBody, headers) {
   return { ok, mode: 'legacy' };
 }
 
-export function assertSecureConfig() {
-  if (!isProd) return;
-  const fatal = [];
-  if (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 32) {
-    fatal.push('SESSION_SECRET wajib diisi minimal 32 karakter acak.');
-  }
-  if (!process.env.ADMIN_PASSWORD || process.env.ADMIN_PASSWORD.length < 10 || process.env.ADMIN_PASSWORD === 'admin123') {
-    fatal.push('ADMIN_PASSWORD wajib diisi dengan sandi kuat (min 10 karakter).');
-  }
-  if (fatal.length) throw new Error(`Konfigurasi tidak aman: ${fatal.join(' ')}`);
-}
+// Pemeriksaan konfigurasi keamanan (Fase 0.3) ada di modul murni terpisah agar
+// dapat diuji tanpa membuka database. Lihat `./config-security.js`.
+export { assertSecureConfig, evaluateConfigSecurity } from './config-security.js';
 
 export const json = (data, status = 200) => new Response(JSON.stringify(data), {
   status, headers: { 'Content-Type': 'application/json; charset=utf-8' },

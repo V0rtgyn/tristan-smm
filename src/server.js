@@ -109,7 +109,18 @@ export async function handle(req) {
   req.cookie = ck;
 
   // ---------- Health ----------
-  if (path === '/health') return json({ ok: true, ts: now(), brand: CONFIG.brand });
+  // static-ish health — `integrations`/`degraded` aditif (Fase 0.3) agar monitor
+  // bisa melihat TRISTANPAY_API_KEY kosong tanpa menunggu transaksi pertama gagal.
+  if (path === '/health') {
+    const tristanpay = CONFIG.tp.apiKey ? 'configured' : 'missing';
+    return json({
+      ok: true,
+      ts: now(),
+      brand: CONFIG.brand,
+      integrations: { tristanpay },
+      degraded: tristanpay === 'missing' ? ['tristanpay_api_key'] : [],
+    });
+  }
 
   // ---------- Webhook TristanPay (raw body) ----------
   if ((path === '/webhook/tristanpay' || path === '/api/webhooks/tristan-pay') && method === 'POST') {

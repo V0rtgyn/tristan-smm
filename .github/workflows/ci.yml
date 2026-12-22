@@ -56,6 +56,9 @@ jobs:
       - name: Uji CSPRNG token & sesi
         run: bun test/csprng.mjs
 
+      - name: Uji konfigurasi keamanan & badge PSE (Fase 0.3)
+        run: bun test/config.mjs && bun test/pse-badge.mjs
+
       - name: Start server
         run: |
           mkdir -p "$DATA_DIR"
