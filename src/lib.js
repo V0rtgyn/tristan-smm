@@ -1,5 +1,6 @@
 import { createHash, createHmac, timingSafeEqual, randomInt, randomBytes } from 'node:crypto';
 import { db, now, refCode, getSetting, setSetting } from './db.js';
+import { verifyTristanPayWebhook } from './clients/tristan-pay-client.js';
 
 const env = (k, d = '') => process.env[k] ?? d;
 const isProd = env('NODE_ENV', 'development') === 'production';
@@ -273,14 +274,10 @@ export function verifyTristanSignature(
 }
 
 export function verifyTpRequest(rawBody, headers) {
-  const v1 = headers.get('x-tristan-signature');
-  if (v1) return { ok: verifyTristanSignature(rawBody, v1), mode: 'v1' };
-  const ok = verifyTpSignature(
-    rawBody,
-    headers.get('x-tristanpay-signature'),
-    headers.get('x-tristanpay-timestamp'),
-  );
-  return { ok, mode: 'legacy' };
+  // Delegasi ke klien standar TristanPay (kontrak shared-contracts/core-api.json):
+  // header v1 diutamakan, lalu legacy X-TristanPay-Signature + timestamp.
+  const result = verifyTristanPayWebhook(headers, rawBody, CONFIG.tp.webhookSecret);
+  return { ok: result.ok, mode: result.mode, ...(result.error ? { error: result.error } : {}) };
 }
 
 // Pemeriksaan konfigurasi keamanan (Fase 0.3) ada di modul murni terpisah agar
