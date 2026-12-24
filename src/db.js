@@ -4,8 +4,22 @@ import path from 'node:path';
 import { createHash, randomInt, randomBytes } from 'node:crypto';
 
 const DATA_DIR = process.env.DATA_DIR || './data';
-fs.mkdirSync(path.join(DATA_DIR), { recursive: true });
-export const db = new Database(path.join(DATA_DIR, 'smm.db'), { create: true });
+// Batasi permission file DB/WAL/SHM ke 600 (hanya pemilik) dan direktori data
+// ke 700 — berkas berisi hash password, token sesi, API key, dan catatan
+// transaksi. Tanpa ini, SQLite membuat file dengan mode 644 (world-readable).
+// Kegagalan chmod (mis. filesystem tanpa dukungan izin) tidak menggagalkan start.
+process.umask(0o077);
+fs.mkdirSync(path.join(DATA_DIR), { recursive: true, mode: 0o700 });
+try { fs.chmodSync(DATA_DIR, 0o700); } catch { /* mungkin sudah benar */ }
+const DB_PATH = path.join(DATA_DIR, 'smm.db');
+export const db = new Database(DB_PATH, { create: true });
+
+function hardenDbPermissions() {
+  for (const suffix of ['', '-wal', '-shm']) {
+    try { fs.chmodSync(DB_PATH + suffix, 0o600); } catch { /* file mungkin belum ada */ }
+  }
+}
+hardenDbPermissions();
 
 db.exec(`
 PRAGMA journal_mode = WAL;
@@ -182,6 +196,10 @@ CREATE TABLE IF NOT EXISTS api_logs (
 );
 CREATE INDEX IF NOT EXISTS idx_api_logs_key ON api_logs(api_key_id, created_at);
 `);
+
+// WAL/SHM dibuat oleh PRAGMA journal_mode=WAL dan transaksi skema; chmod ulang
+// setelah file ada agar permission 600 benar-benar berlaku.
+hardenDbPermissions();
 
 // Migrasi aditif: bukti persetujuan pendaftaran (T-LEG-05).
 try {

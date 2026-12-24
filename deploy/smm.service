@@ -1,16 +1,58 @@
+# Unit systemd Tristan SMM (CT161).
+#
+# PENTING: unit ini dipasang MANUAL di CT — deploy.sh hanya menyalin kode dan
+# menjalankan `systemctl restart smm`, tidak memasang berkas unit. Setelah
+# mengubah berkas ini salin ke /etc/systemd/system/smm.service lalu
+# `systemctl daemon-reload && systemctl restart smm`.
+#
+# Sejak K6 layanan berjalan sebagai user non-root `smm` (bukan root):
+#   - /opt/smm dimiliki smm:smm; .env 600; data/ 700 (satu-satunya path tulis)
+#   - Bun terpasang di /usr/local/bin/bun (deploy.sh), bukan /root/.bun/bin —
+#     ProtectHome=yes menyembunyikan /root sehingga binary/data di sana gagal
+#     dibaca.
+#   - EnvironmentFile dibaca systemd sebagai root sebelum sandbox aktif.
+#   - Jangan aktifkan MemoryDenyWriteExecute: Bun/JSC memakai JIT.
+
 [Unit]
 Description=Tristan SMM (Bun)
 After=network.target
 
 [Service]
 Type=simple
+User=smm
+Group=smm
 WorkingDirectory=/opt/smm
-Environment=PATH=/root/.bun/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
 EnvironmentFile=/opt/smm/.env
-ExecStart=/root/.bun/bin/bun src/index.js
+ExecStart=/usr/local/bin/bun src/index.js
 Restart=always
 RestartSec=3
-User=root
+
+# Berkas baru langsung 600/700 agar DB & .env tidak terbaca pengguna lain.
+UMask=0077
+
+# --- Pengerasan ---
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/opt/smm/data
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
 
 [Install]
 WantedBy=multi-user.target

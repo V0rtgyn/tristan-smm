@@ -8,7 +8,9 @@ const isProd = env('NODE_ENV', 'development') === 'production';
 export const CONFIG = {
   env: env('NODE_ENV', 'development'),
   port: Number(env('PORT', '3000')),
-  host: env('HOST', '0.0.0.0'),
+  // Default loopback: server berada di belakang Cloudflare Tunnel/reverse proxy.
+  // Set HOST=0.0.0.0 eksplisit hanya bila memang perlu semua antarmuka.
+  host: env('HOST', '127.0.0.1'),
   baseUrl: env('PUBLIC_BASE_URL', 'http://localhost:3000').replace(/\/$/, ''),
   brand: env('BRAND_NAME', 'Tristan SMM'),
   brandTagline: env('BRAND_TAGLINE', 'Social Media Marketing Panel'),
